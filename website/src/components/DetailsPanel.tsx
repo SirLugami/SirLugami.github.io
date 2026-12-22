@@ -1,0 +1,135 @@
+import { useMemo, useState } from 'react'
+import { depthLabel, nodeColor } from '../graph/appearance'
+import { compareNames, degree, mutualCounts, type GraphModel } from '../graph/model'
+import { Icon } from './Icons'
+import { SearchBox } from './SearchBox'
+import { format } from './StatsPanel'
+import { UserList } from './UserSummary'
+
+const LIST_LIMIT = 100
+
+interface Props {
+  model: GraphModel
+  index: number
+  path: number[] | null
+  focused: boolean
+  onSelect: (index: number) => void
+  onClose: () => void
+  onCenter: () => void
+  onToggleFocus: () => void
+  onFindPath: (target: number) => void
+  onClearPath: () => void
+}
+
+export function DetailsPanel(props: Props) {
+  const { model, index, path, focused, onSelect } = props
+  const node = model.nodes[index]
+  const [showAll, setShowAll] = useState(false)
+  const mutual = useMemo(() => mutualCounts(model, index), [model, index])
+  const connections = useMemo(
+    () => [...model.neighbors[index]].sort((a, b) => degree(model, b) - degree(model, a) || compareNames(model, a, b)),
+    [model, index],
+  )
+  const anonymized = model.metadata.source === 'anonymized'
+  const color = nodeColor(node.depth)
+
+  return (
+    <aside className="details" aria-label="User details">
+      <header className="details-header">
+        <span className="avatar" style={{ color, borderColor: color }} aria-hidden="true">
+          {initials(node.displayName)}
+        </span>
+        <div className="details-names">
+          <h2>{node.displayName}</h2>
+          <p>@{node.username}</p>
+        </div>
+        <button type="button" className="icon-button" aria-label="Close details" onClick={props.onClose}>
+          <Icon name="close" />
+        </button>
+      </header>
+
+      <div className="chips">
+        {node.depth !== undefined && (
+          <span className="chip">{node.depth === 0 ? 'Seed user' : `${depthLabel(node.depth)} from seed`}</span>
+        )}
+        <span className="chip">
+          {format(connections.length)} {connections.length === 1 ? 'connection' : 'connections'}
+        </span>
+      </div>
+
+      <dl className="facts">
+        <dt>User ID</dt>
+        <dd className="mono">{anonymized ? 'Hidden' : node.id}</dd>
+        {node.friendCount !== undefined && (
+          <>
+            <dt title="Includes friends who are not part of this graph">Roblox friends</dt>
+            <dd>{format(node.friendCount)}</dd>
+          </>
+        )}
+      </dl>
+      {anonymized && <p className="hint">Names and IDs are replaced in this public export.</p>}
+
+      <div className="button-row">
+        {node.profileUrl && (
+          <a className="button" href={node.profileUrl} target="_blank" rel="noopener noreferrer">
+            <Icon name="external" />
+            Roblox profile
+          </a>
+        )}
+        <button type="button" className="button ghost" onClick={props.onCenter}>
+          <Icon name="target" />
+          Center
+        </button>
+        <button type="button" className="button ghost" aria-pressed={focused} onClick={props.onToggleFocus}>
+          <Icon name="focus" />
+          Focus
+        </button>
+      </div>
+
+      <section className="panel-section" aria-labelledby="path-heading">
+        <h3 id="path-heading">Find path to another user</h3>
+        <SearchBox model={model} label="Find path to user" placeholder="Type a name…" onPick={props.onFindPath} />
+        {path && (
+          <>
+            <div className="section-title">
+              <span className="hint">
+                {path.length - 1} {path.length === 2 ? 'step' : 'steps'} apart
+              </span>
+              <button type="button" className="link-button" onClick={props.onClearPath}>
+                Clear path
+              </button>
+            </div>
+            <UserList model={model} indices={path} onPick={onSelect} meta={(i) => (i === index ? 'start' : '')} />
+          </>
+        )}
+      </section>
+
+      <section className="panel-section" aria-labelledby="connections-heading">
+        <h3 id="connections-heading">Connections</h3>
+        {connections.length === 0 ? (
+          <p className="hint">No connections to other users in this graph.</p>
+        ) : (
+          <>
+            <UserList
+              model={model}
+              indices={showAll ? connections : connections.slice(0, LIST_LIMIT)}
+              onPick={onSelect}
+              meta={(i) => `${mutual.get(i) ?? 0} mutual`}
+            />
+            {!showAll && connections.length > LIST_LIMIT && (
+              <button type="button" className="link-button" onClick={() => setShowAll(true)}>
+                Show all {format(connections.length)}
+              </button>
+            )}
+          </>
+        )}
+      </section>
+    </aside>
+  )
+}
+
+function initials(name: string): string {
+  const words = name.split(/[\s_]+/).filter(Boolean)
+  const letters = words.length > 1 ? [words[0], words[words.length - 1]] : words
+  return letters.map((word) => [...word][0]?.toUpperCase() ?? '').join('') || '?'
+}

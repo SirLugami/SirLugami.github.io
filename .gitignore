@@ -1,5 +1,34 @@
-# Local recovery workspace only; canonical recovered assets are at repository root.
-/google_drive/
-/recovered/
-*.zip
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Local collector data: never commit real user data
+database/*
+!database/.gitkeep
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+exports/
+members*.txt
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Node
+node_modules/
+website/dist/
+*.tsbuildinfo
+*.log
+
+# OS and editors
 .DS_Store
+Thumbs.db
+.idea/
+.vscode/
