@@ -110,7 +110,7 @@ class Crawler:
                             raise AuthError(
                                 f"{exc}. Check that your API key has the friend:read permission. Roblox may "
                                 "only let a key read its owner's friend list, so use your own account as the "
-                                "seed (see 'Known limitations' in collector/README.md).",
+                                "seed (see 'Limitations' in README.md).",
                                 exc.status,
                             ) from exc
                         self.db.record_fetch_error(user_id, str(exc))

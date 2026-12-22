@@ -134,3 +134,4 @@ exports/            identified exports (git-ignored, created on first export)
 - Roblox hides some data (for example, friend lists of Australian under-16 users are empty by default), and its web APIs can change without notice.
 - Very large graphs work, but get slower to interact with. In a test without a GPU, 5,000 users took about 10 s to lay out, and each selection redraw took about 0.5–1.3 s.
 - The public website cannot show real names; that is deliberate (see above).
+- Pseudonyms are not anonymity. People who know a small group may recognise one another from the shape of the graph, so ask members before you publish it.
