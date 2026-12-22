@@ -1,6 +1,7 @@
 /**
  * Guards the data that gets deployed: a broken file fails CI before it can
- * replace the live site, and identified exports are refused.
+ * replace the live site, and only synthetic demo data may be published.
+ * Publishing anything else is a deliberate change to this test.
  */
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
@@ -14,10 +15,10 @@ describe('public/data/graph.json', () => {
     expect(data.warnings).toEqual([])
   })
 
-  it('is not an identified export', () => {
+  it('is synthetic demo data, not real users', () => {
     expect(
       data.metadata.source,
-      'public/data/graph.json holds real usernames. Publish the output of "export --public" instead.',
-    ).not.toBe('collector')
+      'public/data/graph.json is not demo data. Restore it with "python collector/main.py demo".',
+    ).toBe('demo')
   })
 })

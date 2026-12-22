@@ -148,9 +148,7 @@ export function Explorer({ data, source, onImport, onShowPublished, notify }: Pr
           <div className="stage">
             {empty ? (
               <StateOverlay tone="empty" title="This graph has no users yet">
-                <p>
-                  Run the collector, then <code>python collector/main.py export --public</code>, or open a local export.
-                </p>
+                <p>Open an export from the collector. The file stays in your browser.</p>
                 <button type="button" className="button" onClick={onImport}>
                   Import JSON
                 </button>

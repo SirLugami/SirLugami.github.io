@@ -1,6 +1,6 @@
 # Collector
 
-Collects friendships between **consenting** Roblox users into `database/graph.db` and exports JSON for the website. Read [Privacy and Roblox rules](../README.md#privacy-and-roblox-rules) first.
+Collects friendships between **consenting** Roblox users into `database/graph.db` and exports JSON you can open in the website. Read [Privacy and Roblox rules](../README.md#privacy-and-roblox-rules) first.
 
 ## Setup
 
@@ -36,7 +36,7 @@ python collector/main.py crawl --seed YourName --depth 3
 
 # 3. Export.
 python collector/main.py export             # identified: exports/graph.json (stays local)
-python collector/main.py export --public    # pseudonymized: website/public/data/graph.json
+python collector/main.py export --public --output exports/public.json    # optional pseudonymized copy
 ```
 
 | Command | What it does |
@@ -54,7 +54,9 @@ Global options go before the command: `python collector/main.py --db other.db -v
 
 **Incremental updates:** running `crawl` again only fetches lists that are older than `--refresh-after` days, or that were fetched before a new member was added (so that member's connections show up). `--refresh-after 0` refetches everything. A connection disappears once neither side reports it.
 
-**After removing someone:** export again and publish, so the website drops them too.
+**After removing someone:** export again and delete older export files.
+
+**Without `--output`,** `export --public` writes to `website/public/data/graph.json`, the file the website publishes. Don't commit that: the repository is public, and the deploy check accepts only demo data. `python collector/main.py demo` restores the demo.
 
 ## Request behavior
 

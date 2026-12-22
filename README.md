@@ -2,8 +2,10 @@
 
 Explore the friendship network between Roblox users **who have agreed to be included**.
 
+**Live site: <https://SirLugami.github.io/>** (shows synthetic demo data, not real users)
+
 - **[`collector/`](collector/README.md)**: a Python tool that runs on your computer. It crawls friendships breadth-first, stores them in SQLite and exports JSON.
-- **[`website/`](website)**: a static React + TypeScript + Cytoscape.js dashboard, deployed to GitHub Pages at **<https://sirlugami.github.io/>**. There is no backend.
+- **[`website/`](website)**: a static React + TypeScript + Cytoscape.js dashboard, deployed to GitHub Pages. There is no backend.
 
 *Unofficial project, not affiliated with or endorsed by Roblox Corporation.*
 
@@ -17,11 +19,12 @@ Roblox treats user IDs, usernames and friend lists as user data.
 - Its [privacy reminder](https://devforum.roblox.com/t/a-reminder-about-user-privacy-and-third-party-integrations/4665118) (June 2026) says not to build tools that expose one user's data to another, or that analyze or share friend lists publicly.
 - The [Third-Party App Policy](https://en.help.roblox.com/hc/en-us/articles/37924211313044-Creator-Third-Party-App-Policy), as checked on 22 December 2026, does not contain the social graph rule yet. It lists `friend:read` as an allowed scope for no app category.
 
-The safest choice is to keep the public website on demo data and to look at real data only on your own computer. To limit the risk, this project:
+So the public website shows demo data only, and real data is viewed on your own computer. To limit the risk, this project:
 
 - only stores people on your **consent list**, and only friendships between two of them. Other friend IDs are discarded before anything is written.
-- publishes a **pseudonymized** graph to the website (`Member 1`, `Member 2`, with no IDs, profile links or friend counts).
-- keeps identified exports on your computer (`exports/`, git-ignored). The CI tests refuse to deploy one.
+- publishes only **synthetic demo data**: the deploy check refuses anything else.
+- can write a **pseudonymized** copy (`Member 1`, `Member 2`, with no IDs, profile links or friend counts).
+- keeps identified exports on your computer (`exports/`, git-ignored).
 - deletes a person's data with `consent remove`.
 - only authenticates with **your own** Open Cloud API key, never with cookies.
 
@@ -43,13 +46,10 @@ cp .env.example .env               # then paste your API key, see collector/READ
 
 python collector/main.py consent add YourName FriendName
 python collector/main.py crawl --seed YourName --depth 3
-python collector/main.py export             # identified, for you only: exports/graph.json
-python collector/main.py export --public    # pseudonymized: website/public/data/graph.json
+python collector/main.py export             # for you only: exports/graph.json
 ```
 
-**Publish** (read [Privacy and Roblox rules](#privacy-and-roblox-rules) first): commit `website/public/data/graph.json` and push it to `main` (or upload it on GitHub with *Add file → Upload files*). GitHub Actions tests, builds and deploys the site.
-
-**See real names locally:** open the website and use **Import JSON** (or drag `exports/graph.json` onto the page). The file is read in your browser only. The site has no server to send it to, and its Content Security Policy blocks requests to other origins.
+**View your graph:** open <https://SirLugami.github.io/> and use **Import JSON** (or drag `exports/graph.json` onto the page). The file is read in your browser only. The site has no server to send it to, and its Content Security Policy blocks requests to other origins. Reloading the page brings back the demo.
 
 ## Website
 
@@ -69,7 +69,7 @@ npm run dev        # http://localhost:5173/
 
 Other scripts: `npm test`, `npm run typecheck`, `npm run build`, `npm run preview`.
 
-The committed `graph.json` is **synthetic demo data** until you publish your own. To restore it: `python collector/main.py demo`.
+The committed `website/public/data/graph.json` is **synthetic demo data**. To restore it: `python collector/main.py demo`.
 
 ## Data format
 
@@ -120,7 +120,9 @@ Entries that are broken (duplicates, unknown IDs, self-links) are skipped with a
 
 ## Deployment
 
-[`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) tests the collector (Linux and Windows) and tests and builds the website on every push to `main` and every pull request. Pushes to `main` deploy `website/dist` to GitHub Pages. The repository's Pages source must be **GitHub Actions** (*Settings → Pages*).
+[`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) tests the collector (Linux and Windows) and tests and builds the website on every push to `main` and every pull request. Pushes to `main` deploy `website/dist` to <https://SirLugami.github.io/>. To redeploy without a change, run the workflow from the *Actions* tab. The repository's Pages source must be **GitHub Actions** (*Settings → Pages*).
+
+The deploy fails unless `graph.json` is demo data. Publishing anything else means changing [`publishedData.test.ts`](website/src/publishedData.test.ts) on purpose; read [Privacy and Roblox rules](#privacy-and-roblox-rules) first, and remember that the repository itself is public.
 
 ## Project layout
 
@@ -141,5 +143,5 @@ exports/            identified exports (git-ignored, created on first export)
 - **Access to other users' friend lists is unconfirmed.** Roblox's documentation does not say whether an API key may read the list of anyone but its owner. If it cannot, the graph only contains your own connections to other members.
 - Roblox hides some data (for example, friend lists of Australian under-16 users are empty by default), and its web APIs can change without notice.
 - Very large graphs work, but get slower to interact with. In a test without a GPU, 5,000 users took about 10 s to lay out, and each selection redraw took about 0.5–1.3 s.
-- The public website cannot show real names; that is deliberate (see above).
-- Pseudonyms are not anonymity. People who know a small group may recognise one another from the shape of the graph, so ask members before you publish it.
+- The public website shows demo data only; that is deliberate (see above).
+- Pseudonyms are not anonymity. People who know a small group may recognise one another from the shape of the graph, so don't treat a pseudonymized export as safe to share.
