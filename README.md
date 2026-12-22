@@ -1,0 +1,136 @@
+# Roblox Social Graph
+
+Explore the friendship network between Roblox users **who have agreed to be included**.
+
+- **[`collector/`](collector/README.md)**: a Python tool that runs on your computer. It crawls friendships breadth-first, stores them in SQLite and exports JSON.
+- **[`website/`](website)**: a static React + TypeScript + Cytoscape.js dashboard, deployed to GitHub Pages at **<https://sirlugami.github.io/>**. There is no backend.
+
+*Unofficial project, not affiliated with or endorsed by Roblox Corporation.*
+
+## Privacy and Roblox rules
+
+Roblox treats user IDs, usernames and friend lists as user data. It asks third parties not to expose one person's data to others, and not to gather people's social graphs without consent ([Data Stewardship update](https://devforum.roblox.com/t/roblox-data-stewardship-principles-cookie-based-api-update/4579220), [privacy reminder](https://devforum.roblox.com/t/a-reminder-about-user-privacy-and-third-party-integrations/4665118)). So this project:
+
+- only stores people on your **consent list**, and only friendships between two of them. Other friend IDs are discarded before anything is written.
+- publishes a **pseudonymized** graph to the website (`Member 1`, `Member 2`, with no IDs, profile links or friend counts).
+- keeps identified exports on your computer (`exports/`, git-ignored). The CI tests refuse to deploy one.
+- deletes a person's data with `consent remove`.
+- only authenticates with **your own** Open Cloud API key, never with cookies.
+
+You are responsible for having that consent (for under-16s, a parent's permission), and for following Roblox's terms and the data protection law that applies to you, such as the GDPR.
+
+## Quick start
+
+Requirements: Python 3.10+, Node.js 22.12+ and git.
+
+```bash
+git clone https://github.com/SirLugami/SirLugami.github.io.git
+cd SirLugami.github.io
+
+python -m venv .venv
+source .venv/bin/activate          # Windows: .venv\Scripts\activate
+pip install -r collector/requirements.txt
+
+cp .env.example .env               # then paste your API key, see collector/README.md
+
+python collector/main.py consent add YourName FriendName
+python collector/main.py crawl --seed YourName --depth 3
+python collector/main.py export             # identified, for you only: exports/graph.json
+python collector/main.py export --public    # pseudonymized: website/public/data/graph.json
+```
+
+**Publish:** commit `website/public/data/graph.json` and push it to `main` (or upload it on GitHub with *Add file → Upload files*). GitHub Actions tests, builds and deploys the site.
+
+**See real names locally:** open the website and use **Import JSON** (or drag `exports/graph.json` onto the page). The file is read in your browser only. The site has no server to send it to, and its Content Security Policy blocks requests to other origins.
+
+## Website
+
+```bash
+cd website
+npm install
+npm run dev        # http://localhost:5173/
+```
+
+- Force-directed graph with zoom, pan, drag, fit-to-screen and a legend colored by distance from the seed
+- Search by username, display name or ID; keyboard shortcuts `/` search, `+` `-` zoom, `F` fit, `Esc` close
+- Details panel: direct connections and mutual counts, profile link (identified data only), focus on a user's circle, shortest path between two users
+- Statistics: users, connections, average, groups, density, unconnected, most connected
+- Filters: distance from seed, minimum connections, hide unconnected, names on/off
+- JSON import with validation, clear loading, empty and error states, and a badge that shows where the data came from
+- Responsive: on small screens the panels become a drawer and a bottom sheet
+
+Other scripts: `npm test`, `npm run typecheck`, `npm run build`, `npm run preview`.
+
+The committed `graph.json` is **synthetic demo data** until you publish your own. To restore it: `python collector/main.py demo`.
+
+## Data format
+
+The collector writes, and the website reads:
+
+```json
+{
+  "metadata": {
+    "generated_at": "2026-12-22T12:00:00.000000Z",
+    "total_users": 2,
+    "total_connections": 1,
+    "crawl_depth": 3,
+    "source": "collector",
+    "seed_id": "123456"
+  },
+  "nodes": [
+    {
+      "id": "123456",
+      "username": "ExampleUser",
+      "displayName": "Example",
+      "profileUrl": "https://www.roblox.com/users/123456/profile",
+      "depth": 0,
+      "friendCount": 42
+    },
+    {
+      "id": "789012",
+      "username": "OtherUser",
+      "displayName": "Other",
+      "profileUrl": "https://www.roblox.com/users/789012/profile",
+      "depth": 1
+    }
+  ],
+  "edges": [{ "source": "123456", "target": "789012" }]
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `nodes[].id` | Roblox User ID as a string (pseudonym such as `m1` in public exports) |
+| `nodes[].username`, `displayName` | Required by the format; the site falls back gracefully if missing |
+| `nodes[].profileUrl` | Optional; only `roblox.com` profile links are used |
+| `nodes[].depth` | Optional; steps from the seed user |
+| `nodes[].friendCount` | Optional; all friends Roblox reports, including people not in the graph |
+| `edges[]` | Undirected friendship; each pair appears once |
+| `metadata.source` | Optional: `collector` (identified), `anonymized` or `demo` |
+
+Entries that are broken (duplicates, unknown IDs, self-links) are skipped with a visible warning.
+
+## Deployment
+
+[`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) tests the collector (Linux and Windows) and tests and builds the website on every push to `main` and every pull request. Pushes to `main` deploy `website/dist` to GitHub Pages. The repository's Pages source must be **GitHub Actions** (*Settings → Pages*).
+
+## Project layout
+
+```
+collector/          Python collector (CLI, API client, SQLite, exporter, tests)
+website/            React app
+  public/data/      graph.json served by the site
+  src/graph/        data format, analytics, layout, canvas styling
+  src/components/   UI panels and the Cytoscape canvas
+  src/hooks/        data loading, layout worker, shortcuts, drag and drop
+database/           local SQLite database (git-ignored)
+exports/            identified exports (git-ignored, created on first export)
+```
+
+## Limitations
+
+- **Not yet run against the live Roblox API.** The collector is tested against a local mock that follows the documented request and response formats.
+- **Access to other users' friend lists is unconfirmed.** Roblox's documentation does not say whether an API key may read the list of anyone but its owner. If it cannot, the graph only contains your own connections to other members.
+- Roblox hides some data (for example, friend lists of Australian under-16 users are empty by default), and its web APIs can change without notice.
+- Very large graphs work, but get slower to interact with. In a test without a GPU, 5,000 users took about 10 s to lay out, and each selection redraw took about 0.5–1.3 s.
+- The public website cannot show real names; that is deliberate (see above).
