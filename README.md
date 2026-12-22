@@ -9,7 +9,15 @@ Explore the friendship network between Roblox users **who have agreed to be incl
 
 ## Privacy and Roblox rules
 
-Roblox treats user IDs, usernames and friend lists as user data. It asks third parties not to expose one person's data to others, and not to gather people's social graphs without consent ([Data Stewardship update](https://devforum.roblox.com/t/roblox-data-stewardship-principles-cookie-based-api-update/4579220), [privacy reminder](https://devforum.roblox.com/t/a-reminder-about-user-privacy-and-third-party-integrations/4665118)). So this project:
+**Read this before you collect real data. Using this tool on real accounts may break Roblox's rules, even with consent.**
+
+Roblox treats user IDs, usernames and friend lists as user data.
+
+- Its [data stewardship post](https://devforum.roblox.com/t/roblox-data-stewardship-principles-cookie-based-api-update/4579220) (April 2026) allows gathering user data with the user's consent through official channels. It also announces a rule against deriving "a user's connections social graph", and states no consent exception.
+- Its [privacy reminder](https://devforum.roblox.com/t/a-reminder-about-user-privacy-and-third-party-integrations/4665118) (June 2026) says not to build tools that expose one user's data to another, or that analyze or share friend lists publicly.
+- The [Third-Party App Policy](https://en.help.roblox.com/hc/en-us/articles/37924211313044-Creator-Third-Party-App-Policy), as checked on 22 December 2026, does not contain the social graph rule yet. It lists `friend:read` as an allowed scope for no app category.
+
+The safest choice is to keep the public website on demo data and to look at real data only on your own computer. To limit the risk, this project:
 
 - only stores people on your **consent list**, and only friendships between two of them. Other friend IDs are discarded before anything is written.
 - publishes a **pseudonymized** graph to the website (`Member 1`, `Member 2`, with no IDs, profile links or friend counts).
@@ -39,7 +47,7 @@ python collector/main.py export             # identified, for you only: exports/
 python collector/main.py export --public    # pseudonymized: website/public/data/graph.json
 ```
 
-**Publish:** commit `website/public/data/graph.json` and push it to `main` (or upload it on GitHub with *Add file → Upload files*). GitHub Actions tests, builds and deploys the site.
+**Publish** (read [Privacy and Roblox rules](#privacy-and-roblox-rules) first): commit `website/public/data/graph.json` and push it to `main` (or upload it on GitHub with *Add file → Upload files*). GitHub Actions tests, builds and deploys the site.
 
 **See real names locally:** open the website and use **Import JSON** (or drag `exports/graph.json` onto the page). The file is read in your browser only. The site has no server to send it to, and its Content Security Policy blocks requests to other origins.
 
