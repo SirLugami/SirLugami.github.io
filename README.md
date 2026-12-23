@@ -1,147 +1,132 @@
 # Roblox Social Graph
 
-Explore the friendship network between Roblox users **who have agreed to be included**.
+Explore your Roblox friend list as an interactive network, on your own computer.
 
 **Live site: <https://SirLugami.github.io/>** (shows synthetic demo data, not real users)
 
-- **[`collector/`](collector/README.md)**: a Python tool that runs on your computer. It crawls friendships breadth-first, stores them in SQLite and exports JSON.
-- **[`website/`](website)**: a static React + TypeScript + Cytoscape.js dashboard, deployed to GitHub Pages. There is no backend.
+- **[`collector/`](collector/README.md)** (Python): reads the friend list of **your own** account with your Open Cloud API key, stores it in a local SQLite database and exports JSON. Persian guide: [`collector/README_FA.md`](collector/README_FA.md).
+- **[`website/`](website)** (React, TypeScript, Cytoscape.js): a static dashboard on GitHub Pages. There is no backend; your export is read in your browser only.
 
 *Unofficial project, not affiliated with or endorsed by Roblox Corporation.*
 
-## Privacy and Roblox rules
+## What you get, and what you don't
 
-**Read this before you collect real data. Using this tool on real accounts may break Roblox's rules, even with consent.**
-
-Roblox treats user IDs, usernames and friend lists as user data.
-
-- Its [data stewardship post](https://devforum.roblox.com/t/roblox-data-stewardship-principles-cookie-based-api-update/4579220) (April 2026) allows gathering user data with the user's consent through official channels. It also announces a rule against deriving "a user's connections social graph", and states no consent exception.
-- Its [privacy reminder](https://devforum.roblox.com/t/a-reminder-about-user-privacy-and-third-party-integrations/4665118) (June 2026) says not to build tools that expose one user's data to another, or that analyze or share friend lists publicly.
-- The [Third-Party App Policy](https://en.help.roblox.com/hc/en-us/articles/37924211313044-Creator-Third-Party-App-Policy), as checked on 22 December 2026, does not contain the social graph rule yet. It lists `friend:read` as an allowed scope for no app category.
-
-So the public website shows demo data only, and real data is viewed on your own computer. To limit the risk, this project:
-
-- only stores people on your **consent list**, and only friendships between two of them. Other friend IDs are discarded before anything is written.
-- publishes only **synthetic demo data**: the deploy check refuses anything else.
-- can write a **pseudonymized** copy (`Member 1`, `Member 2`, with no IDs, profile links or friend counts).
-- keeps identified exports on your computer (`exports/`, git-ignored).
-- deletes a person's data with `consent remove`.
-- only authenticates with **your own** Open Cloud API key, never with cookies.
-
-You are responsible for having that consent (for under-16s, a parent's permission), and for following Roblox's terms and the data protection law that applies to you, such as the GDPR.
+- You and your friends, with usernames, display names and profile links.
+- **Red nodes** are accounts Roblox reports as unavailable (deleted, for example). No other account is colored red.
+- **No links between your friends.** The collector reads only your own friend list, so the graph is a star. Mutual friends are shown as *unknown*, not as zero.
 
 ## Quick start
 
-Requirements: Python 3.10+, Node.js 22.12+ and git.
+Requirements: Python 3.11 or newer and git. Node.js 22.12+ only if you want to run the website yourself.
 
 ```bash
 git clone https://github.com/SirLugami/SirLugami.github.io.git
 cd SirLugami.github.io
 
 python -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -r collector/requirements.txt
+source .venv/bin/activate          # Windows (PowerShell): .venv\Scripts\Activate.ps1
+python -m pip install -r collector/requirements.txt
 
-cp .env.example .env               # then paste your API key, see collector/README.md
-
-python collector/main.py consent add YourName FriendName
-python collector/main.py crawl --seed YourName --depth 3
-python collector/main.py export             # for you only: exports/graph.json
+python collector/collector.py      # asks for your API key; input is hidden
 ```
 
-**View your graph:** open <https://SirLugami.github.io/> and use **Import JSON** (or drag `exports/graph.json` onto the page). The file is read in your browser only. The site has no server to send it to, and its Content Security Policy blocks requests to other origins. Reloading the page brings back the demo.
+Create the key on the [API Keys page](https://create.roblox.com/dashboard/credentials) of the Creator Dashboard with the `friend:read` permission. Details are in the [collector guide](collector/README.md#api-key).
+
+Then open <https://SirLugami.github.io/>, click **Import JSON** and choose `data/exports/social_graph.json` (or drag it onto the page). The file is read in your browser only: the site has no server to send it to, and its Content Security Policy blocks requests to other origins. Reloading the page brings back the demo.
+
+## Privacy and Roblox rules
+
+Your friends' names and friendships are their data, not only yours.
+
+- Keep the database and exports on your computer. `data/` is git-ignored; never commit or share these files. The repository is public.
+- The collector reads only the list of the account that owns the API key, uses no cookies, and never writes the key to disk.
+- Roblox's rules limit what may be done with friend data. In particular, its [June 2026 privacy reminder](https://devforum.roblox.com/t/a-reminder-about-user-privacy-and-third-party-integrations/4665118) says not to build tools that expose one user's data to another or that analyze or share friend lists publicly, while private, non-social features for an individual player are fine. See also the [data stewardship post](https://devforum.roblox.com/t/roblox-data-stewardship-principles-cookie-based-api-update/4579220) and the [Third-Party App Policy](https://en.help.roblox.com/hc/en-us/articles/37924211313044-Creator-Third-Party-App-Policy). You are responsible for following them and the data protection law that applies to you, such as the GDPR.
+- `python collector/collector.py --delete-data` removes everything the collector stored.
 
 ## Website
 
 ```bash
 cd website
-npm install
+npm ci
 npm run dev        # http://localhost:5173/
 ```
 
-- Force-directed graph with zoom, pan, drag, fit-to-screen and a legend colored by distance from the seed
+- Force-directed graph with zoom, pan, drag, fit-to-screen and a legend (distance from the seed user, who is you in your own export; unavailable accounts)
 - Search by username, display name or ID; keyboard shortcuts `/` search, `+` `-` zoom, `F` fit, `Esc` close
-- Details panel: direct connections and mutual counts, profile link (identified data only), focus on a user's circle, shortest path between two users
+- Details panel: direct connections, mutual friends (listed and counted where known), account status, profile link, focus on a user's circle, shortest path between two users
 - Statistics: users, connections, average, groups, density, unconnected, most connected
-- Filters: distance from seed, minimum connections, hide unconnected, names on/off
-- JSON import with validation, clear loading, empty and error states, and a badge that shows where the data came from
+- Filters: distance from the seed, minimum connections, hide unconnected, names on/off
+- JSON import with validation; clear loading, empty and error states; a badge that shows where the data came from
 - Responsive: on small screens the panels become a drawer and a bottom sheet
 
 Other scripts: `npm test`, `npm run typecheck`, `npm run build`, `npm run preview`.
 
-The committed `website/public/data/graph.json` is **synthetic demo data**. To restore it: `python collector/main.py demo`.
+The committed `website/public/data/graph.json` is **synthetic demo data**. To restore it: `python collector/demo_data.py`.
 
 ## Data format
 
-The collector writes, and the website reads:
+The collector writes, and the website reads (shortened; more metadata fields are written):
 
 ```json
 {
   "metadata": {
     "generated_at": "2026-12-22T12:00:00.000000Z",
-    "total_users": 2,
-    "total_connections": 1,
-    "crawl_depth": 3,
+    "total_users": 3,
+    "total_connections": 2,
+    "crawl_depth": 1,
     "source": "collector",
-    "seed_id": "123456"
+    "seed_id": "1001",
+    "coverage": "owner_friends_only"
   },
   "nodes": [
-    {
-      "id": "123456",
-      "username": "ExampleUser",
-      "displayName": "Example",
-      "profileUrl": "https://www.roblox.com/users/123456/profile",
-      "depth": 0,
-      "friendCount": 42
-    },
-    {
-      "id": "789012",
-      "username": "OtherUser",
-      "displayName": "Other",
-      "profileUrl": "https://www.roblox.com/users/789012/profile",
-      "depth": 1
-    }
+    { "id": "1001", "username": "ExampleOwner", "displayName": "Owner", "depth": 0, "status": "accessible",
+      "profileUrl": "https://www.roblox.com/users/1001/profile", "directCount": 2, "friendCount": 2 },
+    { "id": "1002", "username": "ExampleFriend", "displayName": "Friend", "depth": 1, "status": "not_expanded",
+      "profileUrl": "https://www.roblox.com/users/1002/profile", "directCount": 1, "mutualFriendCount": null },
+    { "id": "1003", "username": null, "displayName": null, "depth": 1, "status": "inaccessible",
+      "directCount": 1, "mutualFriendCount": null }
   ],
-  "edges": [{ "source": "123456", "target": "789012" }]
+  "edges": [{ "source": "1001", "target": "1002" }, { "source": "1001", "target": "1003" }]
 }
 ```
 
 | Field | Meaning |
 | --- | --- |
-| `nodes[].id` | Roblox User ID as a string (pseudonym such as `m1` in public exports) |
-| `nodes[].username`, `displayName` | Required by the format; the site falls back gracefully if missing |
-| `nodes[].profileUrl` | Optional; only `roblox.com` profile links are used |
-| `nodes[].depth` | Optional; steps from the seed user |
-| `nodes[].friendCount` | Optional; all friends Roblox reports, including people not in the graph |
+| `nodes[].id` | Roblox User ID as a string; the only required node field |
+| `nodes[].username`, `displayName` | `null` if the collector has no name; the site then shows the ID |
+| `nodes[].profileUrl` | Optional; only `roblox.com` profile links are used; omitted for unavailable accounts |
+| `nodes[].depth` | Optional; steps from the owner (the seed) |
+| `nodes[].status` | Optional: `accessible`, `not_expanded` (friend list not collected), `inaccessible` (red) or `temporary_error` |
+| `nodes[].friendCount` | Owner only: all friends Roblox lists, including entries it hides |
 | `edges[]` | Undirected friendship; each pair appears once |
-| `metadata.source` | Optional: `collector` (identified), `anonymized` or `demo` |
+| `metadata.source` | `collector` (identified data), `demo`, or `anonymized` |
+| `metadata.coverage` | `owner_friends_only`: links between friends were not collected |
 
-Entries that are broken (duplicates, unknown IDs, self-links) are skipped with a visible warning.
+The site skips broken entries (duplicates, unknown IDs, self-links) with a visible warning.
 
 ## Deployment
 
 [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml) tests the collector (Linux and Windows) and tests and builds the website on every push to `main` and every pull request. Pushes to `main` deploy `website/dist` to <https://SirLugami.github.io/>. To redeploy without a change, run the workflow from the *Actions* tab. The repository's Pages source must be **GitHub Actions** (*Settings → Pages*).
 
-The deploy fails unless `graph.json` is demo data. Publishing anything else means changing [`publishedData.test.ts`](website/src/publishedData.test.ts) on purpose; read [Privacy and Roblox rules](#privacy-and-roblox-rules) first, and remember that the repository itself is public.
+The website tests fail, and so does the deploy, unless `graph.json` is demo data. Publishing anything else would mean changing [`publishedData.test.ts`](website/src/publishedData.test.ts) on purpose; read [Privacy and Roblox rules](#privacy-and-roblox-rules) first.
 
 ## Project layout
 
 ```
-collector/          Python collector (CLI, API client, SQLite, exporter, tests)
+collector/          Python collector: CLI, API client, SQLite, exporter, tests
 website/            React app
-  public/data/      graph.json served by the site
+  public/data/      graph.json served by the site (demo data)
   src/graph/        data format, analytics, layout, canvas styling
   src/components/   UI panels and the Cytoscape canvas
   src/hooks/        data loading, layout worker, shortcuts, drag and drop
-database/           local SQLite database (git-ignored)
-exports/            identified exports (git-ignored, created on first export)
+secrets/            ignored by git (the collector reads no files from it)
+data/               local database, exports, backups and logs (git-ignored, created on first run)
 ```
 
 ## Limitations
 
 - **Not yet run against the live Roblox API.** The collector is tested against a local mock that follows the documented request and response formats.
-- **Access to other users' friend lists is unconfirmed.** Roblox's documentation does not say whether an API key may read the list of anyone but its owner. If it cannot, the graph only contains your own connections to other members.
-- Roblox hides some data (for example, friend lists of Australian under-16 users are empty by default), and its web APIs can change without notice.
-- Very large graphs work, but get slower to interact with. In a test without a GPU, 5,000 users took about 10 s to lay out, and each selection redraw took about 0.5–1.3 s.
-- The public website shows demo data only; that is deliberate (see above).
-- Pseudonyms are not anonymity. People who know a small group may recognise one another from the shape of the graph, so don't treat a pseudonymized export as safe to share.
+- `friends/find` with an API key is marked **experimental** by Roblox, so it may change or stop working.
+- Only your own friend list is collected. Reading other people's lists is not attempted.
+- Roblox hides some data (for example, friend lists of Australian under-16 users are empty by default).
+- Very large graphs work but get slower to interact with. In a test without a GPU, 5,000 users took about 10 s to lay out.

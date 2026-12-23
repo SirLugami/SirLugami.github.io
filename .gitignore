@@ -1,17 +1,27 @@
-# Secrets
+# Secrets: API keys and credentials
 .env
 .env.*
-!.env.example
+secrets/*
+!secrets/.gitkeep
+*.key
+*.pem
 
 # Local collector data: never commit real user data
-database/*
-!database/.gitkeep
+/data/
+database/
 *.db
 *.db-wal
 *.db-shm
+*.db-journal
 *.sqlite
 *.sqlite3
 exports/
+backups/
+*.bak
+*.log
+*.log.*
+*.tmp
+.graph-*.json
 members*.txt
 
 # Python
@@ -25,9 +35,10 @@ venv/
 node_modules/
 website/dist/
 *.tsbuildinfo
-*.log
 
 # OS and editors
+*~
+*.swp
 .DS_Store
 Thumbs.db
 .idea/

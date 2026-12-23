@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { exportDocument } from '../test/fixtures'
 import { computeVisibility, countVisible, DEFAULT_FILTERS } from './filters'
 import { computeLayout, toLayoutRequest } from './layout'
-import { buildModel, computeStats, mutualCounts, neighborhood, shortestPath } from './model'
+import { buildModel, computeStats, mutualCounts, mutualFriends, neighborhood, shortestPath } from './model'
 import { parseGraph } from './schema'
 import { searchUsers } from './search'
 
@@ -15,6 +15,12 @@ describe('model', () => {
     expect(model.seedIndex).toBe(alice)
     expect(model.maxDepth).toBe(3)
     expect(model.maxDegree).toBe(3)
+  })
+
+  it('lists mutual friends', () => {
+    expect(names(mutualFriends(model, alice, carol))).toEqual(['bob'])
+    expect(mutualFriends(model, alice, dave)).toEqual([carol])
+    expect(mutualFriends(model, alice, erin)).toEqual([])
   })
 
   it('computes statistics', () => {

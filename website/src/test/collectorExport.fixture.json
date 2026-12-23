@@ -1,0 +1,108 @@
+{
+  "metadata": {
+    "generated_at": "2026-12-23T11:00:00.000000Z",
+    "total_users": 5,
+    "total_connections": 4,
+    "crawl_depth": 1,
+    "source": "collector",
+    "seed_id": "5001",
+    "real_data": true,
+    "coverage": "owner_friends_only",
+    "owner": {
+      "id": "5001",
+      "username": "FakeOwner"
+    },
+    "data_sources": [
+      "Roblox friends/find (Open Cloud API key, friend:read)",
+      "Roblox Open Cloud Get User (names)"
+    ],
+    "collection": {
+      "run_id": 2,
+      "status": "completed",
+      "started_at": "2026-12-23T10:00:10.000000Z",
+      "finished_at": "2026-12-23T10:00:16.000000Z",
+      "pages_collected": 1,
+      "users_collected": 4,
+      "hidden_entries": 1
+    },
+    "counts": {
+      "current_friendships": 4,
+      "historical_friendships": 1,
+      "accounts": {
+        "accessible": 1,
+        "not_expanded": 2,
+        "inaccessible": 1,
+        "temporary_error": 1
+      }
+    }
+  },
+  "nodes": [
+    {
+      "id": "5001",
+      "username": "FakeOwner",
+      "displayName": "Fake Owner",
+      "depth": 0,
+      "status": "accessible",
+      "profileUrl": "https://www.roblox.com/users/5001/profile",
+      "directCount": 4,
+      "friendCount": 5
+    },
+    {
+      "id": "5002",
+      "username": "FakeFriendA",
+      "displayName": "Friend A",
+      "depth": 1,
+      "status": "not_expanded",
+      "profileUrl": "https://www.roblox.com/users/5002/profile",
+      "directCount": 1,
+      "mutualFriendCount": null
+    },
+    {
+      "id": "5003",
+      "username": null,
+      "displayName": null,
+      "depth": 1,
+      "status": "inaccessible",
+      "directCount": 1,
+      "mutualFriendCount": null
+    },
+    {
+      "id": "5004",
+      "username": "FakeFriendC",
+      "displayName": "FakeFriendC",
+      "depth": 1,
+      "status": "not_expanded",
+      "profileUrl": "https://www.roblox.com/users/5004/profile",
+      "directCount": 1,
+      "mutualFriendCount": null
+    },
+    {
+      "id": "5005",
+      "username": null,
+      "displayName": null,
+      "depth": 1,
+      "status": "temporary_error",
+      "profileUrl": "https://www.roblox.com/users/5005/profile",
+      "directCount": 1,
+      "mutualFriendCount": null
+    }
+  ],
+  "edges": [
+    {
+      "source": "5001",
+      "target": "5002"
+    },
+    {
+      "source": "5001",
+      "target": "5003"
+    },
+    {
+      "source": "5001",
+      "target": "5004"
+    },
+    {
+      "source": "5001",
+      "target": "5005"
+    }
+  ]
+}

@@ -447,6 +447,15 @@
   font-size: 12px;
 }
 
+.chip-unavailable {
+  border-color: #ef4444;
+  color: #fca5a5;
+}
+
+.coverage-note {
+  margin: -2px 0 8px;
+}
+
 .facts {
   display: grid;
   grid-template-columns: auto 1fr;

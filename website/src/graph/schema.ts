@@ -2,7 +2,7 @@
  * Validates graph JSON. Structural problems are fatal; individual bad entries
  * are skipped and reported as warnings so one broken record does not hide the rest.
  */
-import type { Connection, ExportSource, GraphData, GraphMetadata, UserNode } from './types'
+import type { AccountStatus, Connection, ExportSource, GraphData, GraphMetadata, UserNode } from './types'
 
 export const MAX_FILE_BYTES = 50 * 1024 * 1024
 
@@ -69,12 +69,17 @@ function readNodes(entries: unknown[], warnings: WarningCounter): UserNode[] {
     }
     seen.add(id)
 
+    // The collector writes `"username": null` when a name is not available.
+    const unnamed = entry.username === null
     let username = readText(entry.username)
     if (username === null) {
-      warnings.add('users had no "username"')
+      if (!unnamed) warnings.add('users had no "username"')
       username = `user_${id}`
     }
-    const node: UserNode = { id, username, displayName: readText(entry.displayName) ?? username }
+    const displayName = readText(entry.displayName) ?? (unnamed ? `User ${id}` : username)
+    const node: UserNode = { id, username, displayName }
+    if (unnamed) node.unnamed = true
+    if (STATUSES.includes(entry.status as AccountStatus)) node.status = entry.status as AccountStatus
 
     if (entry.profileUrl !== undefined) {
       // Only link to Roblox profiles: a local file must not inject other URLs.
@@ -138,6 +143,7 @@ function readMetadata(
   if (SOURCES.includes(raw.source as ExportSource)) metadata.source = raw.source as ExportSource
   const seed = readId(raw.seed_id)
   if (seed !== null && ids.has(seed)) metadata.seedId = seed
+  if (raw.coverage === 'owner_friends_only' || raw.coverage === 'partial') metadata.coverage = raw.coverage
 
   if (typeof raw.total_users === 'number' && raw.total_users !== nodeCount) {
     warnings.note(`metadata.total_users is ${raw.total_users}, but the file lists ${nodeCount} users.`)
@@ -152,6 +158,7 @@ function readMetadata(
 
 const PROFILE_URL = /^https:\/\/(www\.)?roblox\.com\/users\/\d+\/profile\/?$/
 const SOURCES: ExportSource[] = ['collector', 'anonymized', 'demo']
+const STATUSES: AccountStatus[] = ['accessible', 'not_expanded', 'inaccessible', 'temporary_error']
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)

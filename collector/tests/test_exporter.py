@@ -1,90 +1,119 @@
+"""The export format, and the contract with the website's importer."""
+
 import json
-import random
+import os
+from pathlib import Path
 
 import pytest
 
-from conftest import add_members
-from crawler import Crawler
-from demo_data import demo_graph
-from exporter import ExportError, build_graph, check_destination, write_json
-from roblox_api import RobloxClient
+from database import Database
+from exporter import ExportError, build_export, validate_document, write_json
+
+# A committed fixture with invented accounts. The website's tests import it, so
+# both sides fail if the format drifts.
+FIXTURE = Path(__file__).resolve().parents[2] / "website/src/test/collectorExport.fixture.json"
+OWNER = 5001
 
 
-@pytest.fixture
-def crawled(small_world, db, config, fake_time):
-    add_members(db, small_world, 1, 2, 3, 4)
-    Crawler(db, RobloxClient(config, sleep=fake_time.sleep, clock=fake_time.clock)).start(1, 3, 7)
+def fixture_database(path) -> Database:
+    """Two runs: one friendship ended, one account unavailable, one lookup failed."""
+    ticks = iter(f"2026-12-23T10:{minute:02d}:{second:02d}.000000Z" for minute in range(60) for second in range(60))
+    db = Database(path, now=lambda: next(ticks))
+    db.upsert_user(OWNER)
+    db.record_profile(OWNER, "FakeOwner", "Fake Owner")
+    for friends in ([5002, 5003, 5004, 5005, 5006], [5002, 5003, 5004, 5005]):
+        db.start_run(OWNER)
+        db.save_page(OWNER, [(friend, False) for friend in friends], hidden=1, next_cursor=None)
+        db.complete_run(db.get_state(OWNER)["run_id"])
+    db.record_profile(5002, "FakeFriendA", "Friend A")
+    db.record_status(5003, "inaccessible", "Get User: not found (404)")
+    db.record_profile(5004, "FakeFriendC", "FakeFriendC")
+    db.record_status(5005, "temporary_error", "HTTP 503")
     return db
 
 
-def assert_consistent(document):
-    ids = [n["id"] for n in document["nodes"]]
-    assert len(ids) == len(set(ids))
-    pairs = [frozenset((e["source"], e["target"])) for e in document["edges"]]
-    assert len(pairs) == len(set(pairs))
-    assert all(e["source"] in ids and e["target"] in ids for e in document["edges"])
-    assert document["metadata"]["total_users"] == len(ids)
-    assert document["metadata"]["total_connections"] == len(pairs)
+@pytest.fixture
+def exported(tmp_path):
+    with fixture_database(tmp_path / "graph.db") as db:
+        yield build_export(db, OWNER, generated_at="2026-12-23T11:00:00.000000Z")
 
 
-def test_identified_export_matches_documented_schema(crawled):
-    document = build_graph(crawled)
-    assert_consistent(document)
-    assert document["metadata"]["crawl_depth"] == 3
-    assert document["metadata"]["source"] == "collector"
-    alice = next(n for n in document["nodes"] if n["id"] == "1")
-    assert alice == {
-        "id": "1",
-        "username": "alice",
-        "displayName": "Alice",
-        "profileUrl": "https://www.roblox.com/users/1/profile",
-        "depth": 0,
-        "friendCount": 2,  # includes the non-member "stranger", who is never stored
+def by_id(document):
+    return {node["id"]: node for node in document["nodes"]}
+
+
+def test_metadata_describes_real_data_and_its_limits(exported):
+    meta = exported["metadata"]
+    assert (meta["source"], meta["real_data"], meta["coverage"]) == ("collector", True, "owner_friends_only")
+    assert (meta["seed_id"], meta["owner"]) == ("5001", {"id": "5001", "username": "FakeOwner"})
+    assert (meta["total_users"], meta["total_connections"], meta["crawl_depth"]) == (5, 4, 1)
+    assert meta["collection"]["run_id"] == 2
+    assert meta["collection"]["status"] == "completed"
+    assert meta["counts"] == {
+        "current_friendships": 4,
+        "historical_friendships": 1,
+        "accounts": {"accessible": 1, "not_expanded": 2, "inaccessible": 1, "temporary_error": 1},
     }
-    assert {e["source"] + "-" + e["target"] for e in document["edges"]} == {"1-2", "2-3", "3-4"}
+    assert any("friends/find" in source for source in meta["data_sources"])
 
 
-def test_public_export_has_no_identifiers(crawled):
-    document = build_graph(crawled, public=True, rng=random.Random(1))
-    assert_consistent(document)
-    assert document["metadata"]["source"] == "anonymized"
-    assert "seed_id" not in document["metadata"]
-    text = json.dumps(document["nodes"]) + json.dumps(document["edges"])
-    for secret in ("alice", "bob", "carol", "dave", "roblox.com", "friendCount", "profileUrl"):
-        assert secret.lower() not in text.lower()
-    assert {n["id"] for n in document["nodes"]} == {"m1", "m2", "m3", "m4"}
-    seed = next(n for n in document["nodes"] if n["id"] == "m1")
-    assert seed["depth"] == 0
+def test_nodes_and_edges(exported):
+    nodes = by_id(exported)
+    assert exported["nodes"][0]["id"] == "5001"
+    assert "5006" not in nodes  # historical friendships are not current edges
+    assert exported["edges"] == [{"source": "5001", "target": str(f)} for f in (5002, 5003, 5004, 5005)]
+    owner = nodes["5001"]
+    assert (owner["depth"], owner["status"], owner["directCount"], owner["friendCount"]) == (0, "accessible", 4, 5)
+    friend = nodes["5002"]
+    assert (friend["depth"], friend["status"], friend["mutualFriendCount"]) == (1, "not_expanded", None)
+    assert friend["profileUrl"] == "https://www.roblox.com/users/5002/profile"
+    gone = nodes["5003"]
+    assert gone["status"] == "inaccessible"
+    assert "profileUrl" not in gone
+    assert (nodes["5005"]["username"], nodes["5005"]["status"]) == (None, "temporary_error")
 
 
-def test_export_needs_a_crawl(db):
-    with pytest.raises(ExportError):
-        build_graph(db)
+def test_matches_the_website_fixture(exported):
+    assert exported == json.loads(FIXTURE.read_text(encoding="utf-8"))
 
 
-def test_identified_export_cannot_land_in_tracked_folders(tmp_path):
-    root = tmp_path / "repo"
-    exports = root / "exports"
-    for bad in ("website/public/data/graph.json", "graph.json", "database/x.json", "exports/../website/public/g.json"):
-        with pytest.raises(ExportError, match="Refusing"):
-            check_destination(root / bad, public=False, project_root=root, exports=exports)
-    check_destination(exports / "graph.json", public=False, project_root=root, exports=exports)
-    check_destination(tmp_path / "elsewhere.json", public=False, project_root=root, exports=exports)
-    check_destination(root / "website/public/data/graph.json", public=True, project_root=root, exports=exports)
+def test_needs_a_successful_run(tmp_path):
+    with Database(tmp_path / "graph.db") as db:
+        db.upsert_user(1)
+        db.start_run(1)
+        with pytest.raises(ExportError, match="No successful collection"):
+            build_export(db, 1)
 
 
-def test_write_json_is_atomic_and_readable(tmp_path):
-    path = tmp_path / "nested" / "graph.json"
-    write_json({"a": "ü"}, path)
-    assert json.loads(path.read_text(encoding="utf-8")) == {"a": "ü"}
-    assert [p.name for p in path.parent.iterdir()] == ["graph.json"]
+def test_an_incomplete_run_does_not_change_the_export(tmp_path):
+    with fixture_database(tmp_path / "graph.db") as db:
+        before = build_export(db, OWNER, generated_at="x")
+        db.start_run(OWNER)
+        db.save_page(OWNER, [(7777, False)], hidden=0, next_cursor="more")
+        after = build_export(db, OWNER, generated_at="x")
+    assert after == before
 
 
-def test_demo_graph_is_synthetic_and_deterministic():
-    document = demo_graph()
-    assert_consistent(document)
-    assert document == demo_graph()
-    assert document["metadata"]["source"] == "demo"
-    assert all(n["id"].startswith("demo-") and "profileUrl" not in n for n in document["nodes"])
-    assert len(document["nodes"]) > 100
-    assert max(n["depth"] for n in document["nodes"]) == 3
+@pytest.mark.parametrize(
+    "change, message",
+    [
+        (lambda d: d["nodes"].append(dict(d["nodes"][0])), "Duplicate user"),
+        (lambda d: d["edges"].append({"source": "5001", "target": "404"}), "Invalid connection"),
+        (lambda d: d["edges"].append({"source": "5002", "target": "5001"}), "Duplicate connection"),
+        (lambda d: d["metadata"].update(total_users=1), "totals"),
+    ],
+)
+def test_validation_rejects_broken_graphs(exported, change, message):
+    change(exported)
+    with pytest.raises(ExportError, match=message):
+        validate_document(exported)
+
+
+def test_write_is_atomic_and_private(tmp_path, exported):
+    path = tmp_path / "exports" / "social_graph.json"
+    write_json(exported, path)
+    write_json(exported, path)
+    assert json.loads(path.read_text(encoding="utf-8")) == exported
+    assert list(path.parent.iterdir()) == [path]
+    if os.name == "posix":
+        assert path.stat().st_mode & 0o777 == 0o600

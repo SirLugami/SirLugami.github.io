@@ -1,6 +1,14 @@
 import { useMemo, useState } from 'react'
 import { depthLabel, nodeColor } from '../graph/appearance'
-import { compareNames, degree, mutualCounts, type GraphModel } from '../graph/model'
+import {
+  compareNames,
+  degree,
+  friendListKnown,
+  mutualCounts,
+  mutualFriends,
+  mutualKnown,
+  type GraphModel,
+} from '../graph/model'
 import { Icon } from './Icons'
 import { SearchBox } from './SearchBox'
 import { format } from './StatsPanel'
@@ -31,7 +39,12 @@ export function DetailsPanel(props: Props) {
     [model, index],
   )
   const anonymized = model.metadata.source === 'anonymized'
-  const color = nodeColor(node.depth)
+  const color = nodeColor(node.depth, node.status)
+  const mutualLabel = (other: number) => {
+    const count = mutual.get(other) ?? 0
+    if (mutualKnown(model, index, other)) return `${count} mutual`
+    return count > 0 ? `≥ ${count} mutual` : 'mutual unknown'
+  }
 
   return (
     <aside className="details" aria-label="User details">
@@ -41,7 +54,7 @@ export function DetailsPanel(props: Props) {
         </span>
         <div className="details-names">
           <h2>{node.displayName}</h2>
-          <p>@{node.username}</p>
+          <p>{node.unnamed ? 'Name not available' : `@${node.username}`}</p>
         </div>
         <button type="button" className="icon-button" aria-label="Close details" onClick={props.onClose}>
           <Icon name="close" />
@@ -55,6 +68,9 @@ export function DetailsPanel(props: Props) {
         <span className="chip">
           {format(connections.length)} {connections.length === 1 ? 'connection' : 'connections'}
         </span>
+        {node.status === 'inaccessible' && <span className="chip chip-unavailable">Unavailable account</span>}
+        {node.status === 'not_expanded' && <span className="chip">Friends not collected</span>}
+        {node.status === 'temporary_error' && <span className="chip">Not checked (temporary error)</span>}
       </div>
 
       <dl className="facts">
@@ -104,17 +120,24 @@ export function DetailsPanel(props: Props) {
         )}
       </section>
 
+      {model.seedIndex !== null && model.seedIndex !== index && (
+        <MutualFriends model={model} index={index} seed={model.seedIndex} onSelect={onSelect} />
+      )}
+
       <section className="panel-section" aria-labelledby="connections-heading">
         <h3 id="connections-heading">Connections</h3>
         {connections.length === 0 ? (
           <p className="hint">No connections to other users in this graph.</p>
         ) : (
           <>
+            {node.status !== undefined && node.status !== 'accessible' && (
+              <p className="hint">Only links from collected friend lists are shown.</p>
+            )}
             <UserList
               model={model}
               indices={showAll ? connections : connections.slice(0, LIST_LIMIT)}
               onPick={onSelect}
-              meta={(i) => `${mutual.get(i) ?? 0} mutual`}
+              meta={mutualLabel}
             />
             {!showAll && connections.length > LIST_LIMIT && (
               <button type="button" className="link-button" onClick={() => setShowAll(true)}>
@@ -125,6 +148,36 @@ export function DetailsPanel(props: Props) {
         )}
       </section>
     </aside>
+  )
+}
+
+/** Who the selected user and the seed (the owner of a collector export) both know. */
+function MutualFriends(props: { model: GraphModel; index: number; seed: number; onSelect: (index: number) => void }) {
+  const { model, index, seed, onSelect } = props
+  const [showAll, setShowAll] = useState(false)
+  const shared = useMemo(() => mutualFriends(model, index, seed), [model, index, seed])
+  const complete = mutualKnown(model, index, seed)
+  const uncollected = friendListKnown(model, index) ? seed : index
+
+  return (
+    <section className="panel-section" aria-labelledby="mutual-heading">
+      <h3 id="mutual-heading">Mutual friends with {model.nodes[seed].displayName}</h3>
+      {!complete && (
+        <p className="hint">
+          {shared.length > 0 ? 'Possibly incomplete' : 'Unknown'}: the friend list of{' '}
+          {model.nodes[uncollected].displayName} was not collected.
+        </p>
+      )}
+      {complete && shared.length === 0 && <p className="hint">No mutual friends in this graph.</p>}
+      {shared.length > 0 && (
+        <UserList model={model} indices={showAll ? shared : shared.slice(0, LIST_LIMIT)} onPick={onSelect} />
+      )}
+      {!showAll && shared.length > LIST_LIMIT && (
+        <button type="button" className="link-button" onClick={() => setShowAll(true)}>
+          Show all {format(shared.length)}
+        </button>
+      )}
+    </section>
   )
 }
 

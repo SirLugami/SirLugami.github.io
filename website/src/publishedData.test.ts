@@ -18,7 +18,12 @@ describe('public/data/graph.json', () => {
   it('is synthetic demo data, not real users', () => {
     expect(
       data.metadata.source,
-      'public/data/graph.json is not demo data. Restore it with "python collector/main.py demo".',
+      'public/data/graph.json is not demo data. Restore it with "python collector/demo_data.py".',
     ).toBe('demo')
+  })
+
+  it('is not a real export from the collector', () => {
+    const raw = JSON.parse(readFileSync(resolve(process.cwd(), 'public/data/graph.json'), 'utf8'))
+    expect(raw.metadata.real_data).not.toBe(true)
   })
 })

@@ -1,0 +1,47 @@
+/**
+ * The contract with the Python collector: `collector/tests/test_exporter.py`
+ * asserts that the collector still produces exactly this fixture.
+ */
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { nodeColor, UNAVAILABLE_COLOR } from './appearance'
+import { buildModel, mutualKnown } from './model'
+import { parseGraphText } from './schema'
+
+const text = readFileSync(resolve(process.cwd(), 'src/test/collectorExport.fixture.json'), 'utf8')
+
+describe('collector export', () => {
+  const data = parseGraphText(text)
+  const byId = new Map(data.nodes.map((node) => [node.id, node]))
+
+  it('imports without warnings', () => {
+    expect(data.warnings).toEqual([])
+    expect(data.metadata).toMatchObject({ source: 'collector', seedId: '5001', coverage: 'owner_friends_only' })
+    expect(data.nodes).toHaveLength(5)
+    expect(data.edges.every((edge) => edge.source === '5001')).toBe(true)
+  })
+
+  it('keeps account statuses and marks only unavailable accounts red', () => {
+    expect(data.nodes.map((node) => node.status)).toEqual([
+      'accessible',
+      'not_expanded',
+      'inaccessible',
+      'not_expanded',
+      'temporary_error',
+    ])
+    const colors = data.nodes.map((node) => nodeColor(node.depth, node.status))
+    expect(colors.filter((color) => color === UNAVAILABLE_COLOR)).toHaveLength(1)
+    expect(byId.get('5003')?.profileUrl).toBeUndefined()
+  })
+
+  it('labels accounts without a name by ID instead of inventing one', () => {
+    expect(byId.get('5003')).toMatchObject({ unnamed: true, displayName: 'User 5003' })
+    expect(byId.get('5002')?.unnamed).toBeUndefined()
+  })
+
+  it('does not treat unknown mutual friends as zero', () => {
+    const model = buildModel(data)
+    expect(mutualKnown(model, 0, 1)).toBe(false)
+  })
+})

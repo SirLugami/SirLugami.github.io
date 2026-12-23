@@ -16,6 +16,11 @@ export function StatsPanel({ model, stats }: { model: GraphModel; stats: GraphSt
   return (
     <section className="panel-section" aria-labelledby="stats-heading">
       <h2 id="stats-heading">Overview</h2>
+      {model.metadata.coverage === 'owner_friends_only' && (
+        <p className="hint coverage-note">
+          Only the owner’s friend list was collected. Links between friends are unknown, not absent.
+        </p>
+      )}
       <dl className="stat-grid">
         {tiles.map(([label, value, hint]) => (
           <div key={label} className="stat" title={hint}>

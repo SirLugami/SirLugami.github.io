@@ -1,5 +1,5 @@
 /** Controls and legend floating over the graph canvas. */
-import { depthLabel, nodeColor, DEPTH_COLORS } from '../graph/appearance'
+import { depthLabel, nodeColor, DEPTH_COLORS, UNAVAILABLE_COLOR } from '../graph/appearance'
 import type { GraphModel } from '../graph/model'
 import { Icon } from './Icons'
 
@@ -20,10 +20,11 @@ export function ZoomControls(props: { onZoomIn: () => void; onZoomOut: () => voi
 }
 
 export function Legend({ model }: { model: GraphModel }) {
-  if (model.maxDepth === null) return null
-  const depths = Math.min(model.maxDepth + 1, DEPTH_COLORS.length)
+  const unavailable = model.nodes.some((node) => node.status === 'inaccessible')
+  if (model.maxDepth === null && !unavailable) return null
+  const depths = model.maxDepth === null ? 0 : Math.min(model.maxDepth + 1, DEPTH_COLORS.length)
   return (
-    <ul className="legend" aria-label="Node colors: distance from seed">
+    <ul className="legend" aria-label="Node colors">
       {Array.from({ length: depths }, (_, depth) => (
         <li key={depth}>
           <span className="dot" style={{ background: nodeColor(depth) }} aria-hidden="true" />
@@ -31,6 +32,12 @@ export function Legend({ model }: { model: GraphModel }) {
           {depth === DEPTH_COLORS.length - 1 && model.maxDepth !== null && model.maxDepth > depth && '+'}
         </li>
       ))}
+      {unavailable && (
+        <li>
+          <span className="dot" style={{ background: UNAVAILABLE_COLOR }} aria-hidden="true" />
+          Unavailable
+        </li>
+      )}
     </ul>
   )
 }
