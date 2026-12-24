@@ -65,6 +65,49 @@ describe('parseGraph', () => {
     }
   })
 
+  it('maps legacy collector statuses to the canonical expansion statuses', () => {
+    const data = parseGraph({
+      nodes: [
+        { id: '1', username: 'a', status: 'accessible' },
+        { id: '2', username: 'b', status: 'inaccessible' },
+        { id: '3', username: 'c', status: 'permission_denied' },
+        { id: '4', username: 'd', status: 'friend_not_available' },
+        { id: '5', username: 'e', status: 'something_else' },
+      ],
+      edges: [],
+    })
+    expect(data.nodes.map((n) => n.status)).toEqual([
+      'expanded',
+      'friend_not_available',
+      'permission_denied',
+      'friend_not_available',
+      undefined,
+    ])
+    expect(data.warnings.join(' ')).toContain('unknown expansion status')
+  })
+
+  it('reads provenance and last-checked fields without inventing them', () => {
+    const data = parseGraph({
+      nodes: [
+        {
+          id: '1',
+          username: 'a',
+          status: 'expanded',
+          sources: ['collector'],
+          source: 'friends/find',
+          lastCheckedAt: '2026-01-02T00:00:00Z',
+        },
+        { id: '2', username: 'b', lastCheckedAt: 'not a date' },
+      ],
+      edges: [{ source: '1', target: '2', sources: ['collector'], collectedAt: '2026-01-01T00:00:00Z' }],
+    })
+    expect(data.nodes[0].sources).toEqual(['collector', 'friends/find'])
+    expect(data.nodes[0].lastCheckedAt).toBe('2026-01-02T00:00:00Z')
+    expect(data.nodes[1].sources).toBeUndefined()
+    expect(data.nodes[1].lastCheckedAt).toBeUndefined()
+    expect(data.edges[0]).toMatchObject({ sources: ['collector'], collectedAt: '2026-01-01T00:00:00Z' })
+  })
+
   it('ignores a seed that is not in the graph', () => {
     const doc = exportDocument()
     const data = parseGraph({ ...doc, metadata: { ...doc.metadata, seed_id: '42', source: 'elsewhere' } })

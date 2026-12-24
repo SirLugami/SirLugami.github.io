@@ -2,7 +2,8 @@
  * Validates graph JSON. Structural problems are fatal; individual bad entries
  * are skipped and reported as warnings so one broken record does not hide the rest.
  */
-import type { AccountStatus, Connection, ExportSource, GraphData, GraphMetadata, UserNode } from './types'
+import type { Connection, ExpansionStatus, ExportSource, GraphData, GraphMetadata, UserNode } from './types'
+import { EXPANSION_STATUSES } from './types'
 
 export const MAX_FILE_BYTES = 50 * 1024 * 1024
 
@@ -79,7 +80,12 @@ function readNodes(entries: unknown[], warnings: WarningCounter): UserNode[] {
     const displayName = readText(entry.displayName) ?? (unnamed ? `User ${id}` : username)
     const node: UserNode = { id, username, displayName }
     if (unnamed) node.unnamed = true
-    if (STATUSES.includes(entry.status as AccountStatus)) node.status = entry.status as AccountStatus
+    const status = readStatus(entry.status, warnings)
+    if (status !== undefined) node.status = status
+    const sources = readSources(entry)
+    if (sources.length > 0) node.sources = sources
+    const checkedAt = readDate(entry.lastCheckedAt) ?? readDate(entry.last_checked_at) ?? readDate(entry.checkedAt)
+    if (checkedAt !== null) node.lastCheckedAt = checkedAt
 
     if (entry.profileUrl !== undefined) {
       // Only link to Roblox profiles: a local file must not inject other URLs.
@@ -102,8 +108,9 @@ function readEdges(entries: unknown[], ids: Set<string>, warnings: WarningCounte
   const edges: Connection[] = []
   const seen = new Set<string>()
   for (const entry of entries) {
-    const source = isRecord(entry) ? readId(entry.source) : null
-    const target = isRecord(entry) ? readId(entry.target) : null
+    const record = isRecord(entry) ? entry : null
+    const source = record ? readId(record.source) : null
+    const target = record ? readId(record.target) : null
     if (source === null || target === null) {
       warnings.add('invalid connections were skipped')
     } else if (!ids.has(source) || !ids.has(target)) {
@@ -116,7 +123,13 @@ function readEdges(entries: unknown[], ids: Set<string>, warnings: WarningCounte
         warnings.add('duplicate connections were skipped')
       } else {
         seen.add(key)
-        edges.push({ source, target })
+        const edge: Connection = { source, target }
+        // NB: on an edge, `source` is the source user ID, not provenance.
+        const sources = record ? readSources(record, false) : []
+        if (sources.length > 0) edge.sources = sources
+        const collectedAt = record ? (readDate(record.collectedAt) ?? readDate(record.collected_at)) : null
+        if (collectedAt !== null) edge.collectedAt = collectedAt
+        edges.push(edge)
       }
     }
   }
@@ -143,7 +156,20 @@ function readMetadata(
   if (SOURCES.includes(raw.source as ExportSource)) metadata.source = raw.source as ExportSource
   const seed = readId(raw.seed_id)
   if (seed !== null && ids.has(seed)) metadata.seedId = seed
-  if (raw.coverage === 'owner_friends_only' || raw.coverage === 'partial') metadata.coverage = raw.coverage
+  if (Array.isArray(raw.seed_ids)) {
+    const seeds = raw.seed_ids.map(readId).filter((id): id is string => id !== null && ids.has(id))
+    if (seeds.length > 0) {
+      metadata.seedIds = [...new Set(seeds)]
+      metadata.seedId ??= metadata.seedIds[0]
+    }
+  }
+  if (Array.isArray(raw.sources)) {
+    const sources = raw.sources.filter((value): value is string => typeof value === 'string' && value.trim() !== '')
+    if (sources.length > 0) metadata.sources = [...new Set(sources)]
+  }
+  if (raw.coverage === 'owner_friends_only' || raw.coverage === 'partial' || raw.coverage === 'multi_source') {
+    metadata.coverage = raw.coverage
+  }
 
   if (typeof raw.total_users === 'number' && raw.total_users !== nodeCount) {
     warnings.note(`metadata.total_users is ${raw.total_users}, but the file lists ${nodeCount} users.`)
@@ -158,7 +184,38 @@ function readMetadata(
 
 const PROFILE_URL = /^https:\/\/(www\.)?roblox\.com\/users\/\d+\/profile\/?$/
 const SOURCES: ExportSource[] = ['collector', 'anonymized', 'demo']
-const STATUSES: AccountStatus[] = ['accessible', 'not_expanded', 'inaccessible', 'temporary_error']
+
+/** Status names written by older collector versions. */
+const STATUS_ALIASES: Record<string, ExpansionStatus> = {
+  accessible: 'expanded',
+  inaccessible: 'friend_not_available',
+}
+
+function readStatus(value: unknown, warnings: WarningCounter): ExpansionStatus | undefined {
+  if (value === undefined || value === null) return undefined
+  if (typeof value === 'string') {
+    if (EXPANSION_STATUSES.includes(value as ExpansionStatus)) return value as ExpansionStatus
+    const alias = STATUS_ALIASES[value]
+    if (alias !== undefined) return alias
+  }
+  warnings.add('users had an unknown expansion status, which was ignored')
+  return undefined
+}
+
+/** Provenance: a `sources` list and, for users, a single `source` string. */
+function readSources(entry: Record<string, unknown>, includeSingular = true): string[] {
+  const sources: string[] = []
+  const push = (value: unknown) => {
+    if (typeof value === 'string' && value.trim() !== '' && !sources.includes(value)) sources.push(value)
+  }
+  if (Array.isArray(entry.sources)) entry.sources.forEach(push)
+  if (includeSingular) push(entry.source)
+  return sources
+}
+
+function readDate(value: unknown): string | null {
+  return typeof value === 'string' && !Number.isNaN(Date.parse(value)) ? value : null
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)

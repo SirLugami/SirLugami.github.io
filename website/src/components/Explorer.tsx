@@ -17,7 +17,7 @@ import GraphCanvas, { type GraphCanvasHandle } from './GraphCanvas'
 import { Legend, ZoomControls } from './GraphOverlays'
 import { SearchBox } from './SearchBox'
 import { StateOverlay } from './StateOverlay'
-import { format, MostConnected, StatsPanel } from './StatsPanel'
+import { format, MostConnected, MostMutual, StatsPanel } from './StatsPanel'
 import { TopBar } from './TopBar'
 
 interface Props {
@@ -140,6 +140,7 @@ export function Explorer({ data, source, onImport, onShowPublished, notify }: Pr
             visibleUsers={visibleCounts.users}
           />
           <MostConnected model={model} stats={stats} onPick={selectUser} />
+          <MostMutual model={model} stats={stats} onPick={selectUser} />
           <p className="disclaimer">Unofficial project, not affiliated with Roblox Corporation.</p>
         </aside>
         {panelOpen && <div className="scrim" onClick={() => setPanelOpen(false)} />}

@@ -179,10 +179,14 @@ def fetch_names(db: Database, client: "RobloxClient", run_id: int, settings: Set
         try:
             profile = client.get_user(user_id)
         except NotFoundError:
+            # The account itself is gone, so its friend list cannot be available.
             log.debug("User %d is unavailable (404)", user_id)
-            db.record_status(user_id, "inaccessible", "Get User: not found (404)")
+            db.record_status(user_id, "friend_not_available", "Get User: not found (404)")
             failures = 0
         except AccessDeniedError:
+            # A name lookup being refused says nothing about the friend list,
+            # so these users stay not_expanded rather than permission_denied:
+            # that status is for a refused friend-list read (imported datasets).
             log.warning("This key may not read user profiles; the other friends stay listed by ID.")
             return
         except AuthError:

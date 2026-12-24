@@ -19,6 +19,25 @@ TIME_FORMAT = "%Y-%m-%dT%H:%M:%S.%fZ"
 FRIEND_SOURCE = "friends/find"
 BACKUP_PREFIX = "Roblox_Social_Graph_"
 
+# The expansion status of a user's friend list. Only ``expanded`` means the
+# list was actually read; the website uses these exact names in its JSON.
+EXPANSION_STATUSES = (
+    "expanded",
+    "not_expanded",
+    "friend_not_available",
+    "temporary_error",
+    "permission_denied",
+)
+# Evidence quality, for merge/conflict decisions: a failure or a missing check
+# must never replace a conclusive answer from Roblox.
+STATUS_RANK = {
+    "expanded": 5,
+    "friend_not_available": 4,
+    "permission_denied": 3,
+    "temporary_error": 2,
+    "not_expanded": 1,
+}
+
 # Append new migrations; never edit one that has been released.
 # Each entry is a tuple of statements applied in one transaction.
 MIGRATIONS: list[tuple[str, ...]] = [
@@ -83,6 +102,37 @@ MIGRATIONS: list[tuple[str, ...]] = [
             status               TEXT NOT NULL CHECK (status IN ('in_progress', 'interrupted', 'failed'))
         )""",
     ),
+    # v2: expansion statuses renamed to the website's canonical names
+    # (accessible -> expanded, inaccessible -> friend_not_available) and the
+    # new permission_denied status added. Rebuilding ``users`` needs foreign
+    # keys off while the old table is dropped (see _migrate).
+    (
+        "PRAGMA legacy_alter_table = ON",
+        "ALTER TABLE users RENAME TO users_old_v1",
+        """CREATE TABLE users (
+            user_id            INTEGER PRIMARY KEY CHECK (user_id > 0),
+            username           TEXT,
+            display_name       TEXT,
+            account_status     TEXT NOT NULL DEFAULT 'not_expanded' CHECK (
+                account_status IN ('expanded', 'not_expanded', 'friend_not_available', 'temporary_error', 'permission_denied')),
+            status_reason      TEXT,
+            status_checked_at  TEXT,
+            profile_checked_at TEXT,
+            first_seen         TEXT NOT NULL,
+            last_seen          TEXT NOT NULL,
+            metadata_json      TEXT NOT NULL DEFAULT '{}'
+        )""",
+        """INSERT INTO users (user_id, username, display_name, account_status, status_reason,
+                status_checked_at, profile_checked_at, first_seen, last_seen, metadata_json)
+           SELECT user_id, username, display_name,
+                  CASE account_status WHEN 'accessible' THEN 'expanded'
+                                      WHEN 'inaccessible' THEN 'friend_not_available'
+                                      ELSE account_status END,
+                  status_reason, status_checked_at, profile_checked_at, first_seen, last_seen, metadata_json
+           FROM users_old_v1""",
+        "DROP TABLE users_old_v1",
+        "PRAGMA legacy_alter_table = OFF",
+    ),
 ]
 
 REQUIRED_TABLES = {"users", "friendships", "collection_runs", "run_friends", "collection_state"}
@@ -129,12 +179,20 @@ class Database:
         if 0 < version < latest and backups_dir is not None:
             backup_database(self.path, backups_dir, label=f"before-migration-v{version}")
         for number in range(version + 1, latest + 1):
-            with self.transaction() as conn:
-                if self.schema_version() >= number:  # another process got there first
-                    continue
-                for statement in MIGRATIONS[number - 1]:
-                    conn.execute(statement)
-                conn.execute(f"PRAGMA user_version = {number}")
+            # Rebuilding a table (v2) cannot drop the old one with foreign keys
+            # on, and PRAGMA foreign_keys is a no-op inside a transaction.
+            self.conn.execute("PRAGMA foreign_keys = OFF")
+            try:
+                with self.transaction() as conn:
+                    if self.schema_version() >= number:  # another process got there first
+                        continue
+                    for statement in MIGRATIONS[number - 1]:
+                        conn.execute(statement)
+                    if conn.execute("PRAGMA foreign_key_check").fetchone() is not None:
+                        raise DatabaseError(f"Migration to schema {number} would corrupt references; rolled back")
+                    conn.execute(f"PRAGMA user_version = {number}")
+            finally:
+                self.conn.execute("PRAGMA foreign_keys = ON")
 
     def schema_version(self) -> int:
         return self.conn.execute("PRAGMA user_version").fetchone()[0]
@@ -180,16 +238,30 @@ class Database:
         now = self.now()
         self.conn.execute(
             "UPDATE users SET username = COALESCE(?, username), display_name = COALESCE(?, display_name), "
-            "account_status = CASE account_status WHEN 'accessible' THEN 'accessible' ELSE 'not_expanded' END, "
+            "account_status = CASE account_status WHEN 'expanded' THEN 'expanded' "
+            "WHEN 'permission_denied' THEN 'permission_denied' ELSE 'not_expanded' END, "
             "status_reason = NULL, status_checked_at = ?, profile_checked_at = ? WHERE user_id = ?",
             (username, display_name, now, now, user_id),
         )
 
     def record_status(self, user_id: int, status: str, reason: str) -> None:
-        """``inaccessible`` or ``temporary_error``. A temporary error proves nothing,
-        so it never overrides an earlier answer from Roblox."""
+        """Record what Roblox told us about this user's friend list.
+
+        Weaker evidence never replaces stronger: a temporary error does not
+        override an expanded, unavailable or permission-denied result, and a
+        permission denial does not override either conclusive answer.
+        ``friend_not_available`` and ``expanded`` are conclusive and always
+        recorded. Permission errors are never read as "not available".
+        """
+        if status not in EXPANSION_STATUSES:
+            raise ValueError(f"Unknown expansion status: {status!r}")
         now = self.now()
-        keep = "('accessible', 'inaccessible')" if status == "temporary_error" else "()"
+        if status == "temporary_error":
+            keep = "('expanded', 'friend_not_available', 'permission_denied')"
+        elif status == "permission_denied":
+            keep = "('expanded', 'friend_not_available')"
+        else:
+            keep = "()"
         self.conn.execute(
             f"UPDATE users SET account_status = CASE WHEN account_status IN {keep} THEN account_status ELSE ? END, "
             "status_reason = ?, status_checked_at = ?, profile_checked_at = ? WHERE user_id = ?",
@@ -332,7 +404,8 @@ class Database:
             "JOIN collection_runs c ON c.run_id = r.run_id "
             "JOIN users u ON u.user_id = r.friend_user_id "
             "WHERE r.run_id = ? AND (u.profile_checked_at IS NULL OR (u.profile_checked_at < c.started_at AND "
-            "  (u.account_status IN ('inaccessible', 'temporary_error') OR u.profile_checked_at < ?))) "
+            "  (u.account_status IN ('friend_not_available', 'permission_denied', 'temporary_error') "
+            "OR u.profile_checked_at < ?))) "
             "ORDER BY r.page_number, u.user_id",
             (run_id, stale_before),
         )
@@ -369,7 +442,7 @@ class Database:
             ).rowcount
 
             conn.execute(
-                "UPDATE users SET account_status = 'accessible', status_reason = NULL, status_checked_at = ?, "
+                "UPDATE users SET account_status = 'expanded', status_reason = NULL, status_checked_at = ?, "
                 "last_seen = ? WHERE user_id = ?",
                 (now, now, owner_id),
             )
@@ -393,6 +466,14 @@ class Database:
     def current_edges_among(self, user_ids: set[int]) -> list[tuple[int, int]]:
         rows = self.conn.execute("SELECT user_id, friend_user_id FROM friendships WHERE is_current = 1")
         return [(a, b) for a, b in rows if a in user_ids and b in user_ids]
+
+    def current_friendships_among(self, user_ids: set[int]) -> list[sqlite3.Row]:
+        """Current friendships among ``user_ids``, with source and collection time."""
+        rows = self.conn.execute(
+            "SELECT user_id, friend_user_id, source, collected_at FROM friendships WHERE is_current = 1 "
+            "ORDER BY user_id, friend_user_id"
+        ).fetchall()
+        return [row for row in rows if row["user_id"] in user_ids and row["friend_user_id"] in user_ids]
 
     def users_by_ids(self, user_ids: Iterable[int]) -> dict[int, sqlite3.Row]:
         return {user_id: self.get_user(user_id) for user_id in user_ids}

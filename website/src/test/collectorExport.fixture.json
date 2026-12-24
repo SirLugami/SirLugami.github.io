@@ -29,9 +29,9 @@
       "current_friendships": 4,
       "historical_friendships": 1,
       "accounts": {
-        "accessible": 1,
+        "expanded": 1,
         "not_expanded": 2,
-        "inaccessible": 1,
+        "friend_not_available": 1,
         "temporary_error": 1
       }
     }
@@ -42,7 +42,12 @@
       "username": "FakeOwner",
       "displayName": "Fake Owner",
       "depth": 0,
-      "status": "accessible",
+      "status": "expanded",
+      "sources": [
+        "Roblox friends/find (Open Cloud API key, friend:read)",
+        "Roblox Open Cloud Get User (names)"
+      ],
+      "lastCheckedAt": "2026-12-23T10:00:16.000000Z",
       "profileUrl": "https://www.roblox.com/users/5001/profile",
       "directCount": 4,
       "friendCount": 5
@@ -53,6 +58,11 @@
       "displayName": "Friend A",
       "depth": 1,
       "status": "not_expanded",
+      "sources": [
+        "Roblox friends/find (Open Cloud API key, friend:read)",
+        "Roblox Open Cloud Get User (names)"
+      ],
+      "lastCheckedAt": "2026-12-23T10:00:17.000000Z",
       "profileUrl": "https://www.roblox.com/users/5002/profile",
       "directCount": 1,
       "mutualFriendCount": null
@@ -62,7 +72,12 @@
       "username": null,
       "displayName": null,
       "depth": 1,
-      "status": "inaccessible",
+      "status": "friend_not_available",
+      "sources": [
+        "Roblox friends/find (Open Cloud API key, friend:read)",
+        "Roblox Open Cloud Get User (names)"
+      ],
+      "lastCheckedAt": "2026-12-23T10:00:18.000000Z",
       "directCount": 1,
       "mutualFriendCount": null
     },
@@ -72,6 +87,11 @@
       "displayName": "FakeFriendC",
       "depth": 1,
       "status": "not_expanded",
+      "sources": [
+        "Roblox friends/find (Open Cloud API key, friend:read)",
+        "Roblox Open Cloud Get User (names)"
+      ],
+      "lastCheckedAt": "2026-12-23T10:00:19.000000Z",
       "profileUrl": "https://www.roblox.com/users/5004/profile",
       "directCount": 1,
       "mutualFriendCount": null
@@ -82,6 +102,11 @@
       "displayName": null,
       "depth": 1,
       "status": "temporary_error",
+      "sources": [
+        "Roblox friends/find (Open Cloud API key, friend:read)",
+        "Roblox Open Cloud Get User (names)"
+      ],
+      "lastCheckedAt": "2026-12-23T10:00:20.000000Z",
       "profileUrl": "https://www.roblox.com/users/5005/profile",
       "directCount": 1,
       "mutualFriendCount": null
@@ -90,19 +115,35 @@
   "edges": [
     {
       "source": "5001",
-      "target": "5002"
+      "target": "5002",
+      "sources": [
+        "Roblox friends/find (Open Cloud API key, friend:read)"
+      ],
+      "collectedAt": "2026-12-23T10:00:16.000000Z"
     },
     {
       "source": "5001",
-      "target": "5003"
+      "target": "5003",
+      "sources": [
+        "Roblox friends/find (Open Cloud API key, friend:read)"
+      ],
+      "collectedAt": "2026-12-23T10:00:16.000000Z"
     },
     {
       "source": "5001",
-      "target": "5004"
+      "target": "5004",
+      "sources": [
+        "Roblox friends/find (Open Cloud API key, friend:read)"
+      ],
+      "collectedAt": "2026-12-23T10:00:16.000000Z"
     },
     {
       "source": "5001",
-      "target": "5005"
+      "target": "5005",
+      "sources": [
+        "Roblox friends/find (Open Cloud API key, friend:read)"
+      ],
+      "collectedAt": "2026-12-23T10:00:16.000000Z"
     }
   ]
 }

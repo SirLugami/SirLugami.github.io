@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { mergeGraphs } from '../graph/merge'
 import { GraphFormatError, MAX_FILE_BYTES, parseGraphText } from '../graph/schema'
 import type { GraphData } from '../graph/types'
 
@@ -30,26 +31,44 @@ export function useGraphData() {
     }
   }, [])
 
-  /** Reads a local file in the browser. On failure the current graph is kept. */
-  const importFile = useCallback(async (file: File): Promise<GraphFormatError | null> => {
+  /**
+   * Reads local files in the browser. One file replaces the current graph
+   * (the original behavior); several files are merged into one graph with
+   * users and edges deduplicated. On failure the current graph is kept.
+   */
+  const importFiles = useCallback(async (files: File[]): Promise<GraphFormatError | null> => {
     try {
-      if (file.size > MAX_FILE_BYTES) {
-        throw new GraphFormatError(`The file is larger than ${MAX_FILE_BYTES / 1024 / 1024} MB.`)
+      if (files.length === 0) return null
+      for (const file of files) {
+        if (file.size > MAX_FILE_BYTES) {
+          throw new GraphFormatError(
+            `${file.name} is larger than ${MAX_FILE_BYTES / 1024 / 1024} MB.`,
+          )
+        }
       }
-      const data = parseGraphText(await file.text())
+      const inputs = await Promise.all(
+        files.map(async (file) => ({ label: file.name, data: parseGraphText(await file.text()) })),
+      )
+      const data = mergeGraphs(inputs)
       const version = ++generation.current
-      setState({ status: 'ready', data, source: { kind: 'file', name: file.name }, version })
+      const name = files.length === 1 ? files[0].name : files.map((file) => file.name).join(' + ')
+      setState({ status: 'ready', data, source: { kind: 'file', name }, version })
       return null
     } catch (error) {
       return asFormatError(error)
     }
   }, [])
 
+  const importFile = useCallback(
+    async (file: File): Promise<GraphFormatError | null> => importFiles([file]),
+    [importFiles],
+  )
+
   useEffect(() => {
     void loadPublished()
   }, [loadPublished])
 
-  return { state, loadPublished, importFile }
+  return { state, loadPublished, importFile, importFiles }
 }
 
 async function fetchPublished(): Promise<GraphData> {

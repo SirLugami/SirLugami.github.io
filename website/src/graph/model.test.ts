@@ -2,9 +2,20 @@ import { describe, expect, it } from 'vitest'
 import { exportDocument } from '../test/fixtures'
 import { computeVisibility, countVisible, DEFAULT_FILTERS } from './filters'
 import { computeLayout, toLayoutRequest } from './layout'
-import { buildModel, computeStats, mutualCounts, mutualFriends, neighborhood, shortestPath } from './model'
+import {
+  buildModel,
+  computeStats,
+  connectedComponents,
+  detectCommunities,
+  mutualCounts,
+  mutualFriends,
+  mutualRanking,
+  neighborhood,
+  shortestPath,
+} from './model'
 import { parseGraph } from './schema'
 import { searchUsers } from './search'
+import type { ExpansionStatus } from './types'
 
 const model = buildModel(parseGraph(exportDocument()))
 const [alice, bob, carol, dave, erin] = [0, 1, 2, 3, 4]
@@ -23,12 +34,38 @@ describe('model', () => {
     expect(mutualFriends(model, alice, erin)).toEqual([])
   })
 
+  it('detects components and communities without overlap', () => {
+    const components = connectedComponents(model)
+    expect(components.map((g) => names(g).sort())).toEqual([
+      ['alice', 'bob', 'carol', 'dave'],
+      ['erin'],
+    ])
+    const communities = detectCommunities(model)
+    const flat = communities.flat()
+    expect([...flat].sort()).toEqual([0, 1, 2, 3, 4]) // every user exactly once
+    expect(communities.some((g) => g.length === 1 && names(g)[0] === 'erin')).toBe(true)
+  })
+
+  it('ranks users by mutual connections', () => {
+    const ranking = mutualRanking(model)
+    // Alice-Carol share Bob; Alice-Bob and Carol-Bob share each other once via the triangle.
+    expect(names(ranking.map((r) => r.index))).toEqual(['alice', 'bob', 'carol'])
+    expect(ranking.every((r) => r.mutual > 0)).toBe(true)
+  })
+
   it('computes statistics', () => {
     const stats = computeStats(model, 2)
     expect(stats).toMatchObject({ users: 5, connections: 4, unconnected: 1, components: 2, largestComponent: 4 })
     expect(stats.averageDegree).toBeCloseTo(1.6)
     expect(stats.density).toBeCloseTo(0.4)
     expect(names(stats.topUsers)).toEqual(['carol', 'alice'])
+    expect(stats.byDepth).toEqual([
+      { depth: 0, users: 1, connections: 0 },
+      { depth: 1, users: 2, connections: 3 },
+      { depth: 2, users: 1, connections: 1 },
+      { depth: 3, users: 1, connections: 0 },
+    ])
+    expect(stats.unknownStatus).toBe(5) // the fixture carries no statuses
   })
 
   it('explores neighborhoods, paths and mutual connections', () => {
@@ -56,6 +93,24 @@ describe('filters', () => {
     expect(visible({ hideUnconnected: true })).toEqual(['alice', 'bob', 'carol', 'dave'])
     // Hiding carol (3 links) leaves dave with no visible neighbor.
     expect(visible({ maxDepth: 2, minConnections: 1, hideUnconnected: true })).toContain('dave')
+  })
+
+  it('filters by expansion status', () => {
+    const statuses: ExpansionStatus[] = ['expanded', 'not_expanded', 'friend_not_available', 'temporary_error', 'permission_denied']
+    const doc = exportDocument()
+    const statusModel = buildModel(
+      parseGraph({
+        ...doc,
+        nodes: doc.nodes.map((n, i) => ({ ...n, status: statuses[i] })),
+      }),
+    )
+    const flags = computeVisibility(statusModel, { ...DEFAULT_FILTERS, statuses: ['expanded', 'permission_denied'] }, null)
+    expect(names([0, 1, 2, 3, 4].filter((i) => flags[i]))).toEqual(['alice', 'erin'])
+    // Every status on its own keeps exactly its user.
+    for (const [i, status] of statuses.entries()) {
+      const only = computeVisibility(statusModel, { ...DEFAULT_FILTERS, statuses: [status] }, null)
+      expect([0, 1, 2, 3, 4].filter((j) => only[j])).toEqual([i])
+    }
   })
 
   it('focuses on the selected user', () => {

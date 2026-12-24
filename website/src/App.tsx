@@ -9,28 +9,29 @@ import { useGraphData } from './hooks/useGraphData'
 import { useNotices } from './hooks/useNotices'
 
 export default function App() {
-  const { state, loadPublished, importFile } = useGraphData()
+  const { state, loadPublished, importFiles } = useGraphData()
   const { notices, notify, dismiss } = useNotices()
   const fileInput = useRef<HTMLInputElement>(null)
 
-  const openFile = useCallback(
-    async (file: File) => {
-      const error = await importFile(file)
+  const openFiles = useCallback(
+    async (files: File[]) => {
+      if (files.length === 0) return
+      const error = await importFiles(files)
       if (error) {
         notify({
           id: 'import-error',
           tone: 'error',
-          title: `Could not open ${file.name}`,
+          title: `Could not open ${files.map((file) => file.name).join(', ')}`,
           details: [error.message, ...error.issues],
         })
       } else {
         dismiss('import-error')
       }
     },
-    [importFile, notify, dismiss],
+    [importFiles, notify, dismiss],
   )
   const pickFile = useCallback(() => fileInput.current?.click(), [])
-  const dragging = useFileDrop(openFile)
+  const dragging = useFileDrop(openFiles)
 
   useEffect(() => {
     if (state.status !== 'ready') return
@@ -86,18 +87,19 @@ export default function App() {
         ref={fileInput}
         type="file"
         accept=".json,application/json"
+        multiple
         hidden
         data-testid="file-input"
         onChange={(event) => {
-          const file = event.target.files?.[0]
+          const files = Array.from(event.target.files ?? [])
           event.target.value = '' // allow picking the same file again
-          if (file) void openFile(file)
+          if (files.length > 0) void openFiles(files)
         }}
       />
       {dragging && (
         <div className="drop-overlay" aria-hidden="true">
-          <p>Drop a graph JSON file to open it</p>
-          <span>It stays in your browser.</span>
+          <p>Drop graph JSON files to open or merge them</p>
+          <span>They stay in your browser.</span>
         </div>
       )}
       <Notices notices={notices} onDismiss={dismiss} />

@@ -5,6 +5,16 @@ import { degree, type GraphModel } from '../graph/model'
 export function UserSummary({ model, index, meta }: { model: GraphModel; index: number; meta?: string }) {
   const node = model.nodes[index]
   const count = degree(model, index)
+  const statusSuffix =
+    node.status === 'friend_not_available'
+      ? ' · unavailable'
+      : node.status === 'permission_denied'
+        ? ' · permission denied'
+        : node.status === 'temporary_error'
+          ? ' · temporary error'
+          : node.status === 'not_expanded'
+            ? ' · not expanded'
+            : ''
   return (
     <>
       <span className="dot" style={{ background: nodeColor(node.depth, node.status) }} aria-hidden="true" />
@@ -12,7 +22,7 @@ export function UserSummary({ model, index, meta }: { model: GraphModel; index: 
         <span className="user-display">{node.displayName}</span>
         <span className="user-handle">
           {node.unnamed ? 'Name not available' : `@${node.username}`}
-          {node.status === 'inaccessible' && ' · unavailable'}
+          {statusSuffix}
         </span>
       </span>
       <span className="user-meta">{meta ?? `${count} ${count === 1 ? 'link' : 'links'}`}</span>

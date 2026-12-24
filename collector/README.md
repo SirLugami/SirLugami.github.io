@@ -58,10 +58,13 @@ A run checks the key, reads your friend list page by page, looks up each friend'
 
 | Status | Meaning |
 | --- | --- |
-| `accessible` | The friend list was collected (you) |
-| `not_expanded` | The friend list was not collected (your friends) |
-| `inaccessible` | Roblox reports the account as not found; red on the website |
+| `expanded` | The friend list was collected (you) |
+| `not_expanded` | The friend list was not collected (your friends); pale outline ring on the website |
+| `friend_not_available` | Roblox reports the account as not found, so no friend list can be available; red on the website |
 | `temporary_error` | Could not be checked this time; tried again on the next run |
+| `permission_denied` | Access was denied for missing permissions. The collector does not set this for name lookups (a refused name says nothing about the friend list); it is understood when importing other authorized datasets |
+
+Exports also carry per-user `lastCheckedAt` and `sources`, and per-relationship `sources`/`collectedAt`, so the website can show where every user and link came from. Databases from older versions are upgraded automatically (with a backup first).
 
 **Requests**
 

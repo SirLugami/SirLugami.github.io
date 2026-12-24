@@ -142,7 +142,9 @@ describe('App', () => {
     expect(status().textContent).toContain('graph.json · identified')
     // The legend appears once the layout of the imported graph is ready.
     const legend = await screen.findByRole('list', { name: 'Node colors' })
-    expect(within(legend).getByText('Unavailable')).toBeTruthy()
+    expect(within(legend).getByText('Friend list unavailable')).toBeTruthy()
+    expect(within(legend).getByText('Temporary error')).toBeTruthy()
+    expect(within(legend).getByText('Not expanded')).toBeTruthy()
 
     const search = screen.getByRole('combobox', { name: 'Search users' })
     fireEvent.focus(search)
@@ -150,11 +152,62 @@ describe('App', () => {
     fireEvent.keyDown(search, { key: 'Enter' })
     const details = await screen.findByRole('complementary', { name: 'User details' })
     expect(within(details).getByRole('heading', { name: 'User 5003' })).toBeTruthy()
-    expect(within(details).getByText('Unavailable account')).toBeTruthy()
-    expect(within(details).getByText('mutual unknown')).toBeTruthy()
+    expect(within(details).getAllByText('Friend list unavailable').length).toBeGreaterThan(0)
+    expect(within(details).getByText('Data source')).toBeTruthy()
+    // Shown both as the node's data source and on its connection's meta line.
+    expect(within(details).getAllByText(/friends\/find/).length).toBeGreaterThanOrEqual(2)
+    expect(within(details).getByText(/mutual unknown/)).toBeTruthy()
     const mutual = within(details).getByRole('region', { name: 'Mutual friends with Fake Owner' })
     expect(mutual.textContent).toContain('Unknown: the friend list of User 5003 was not collected.')
     expect(within(details).queryByRole('link', { name: /Roblox profile/ })).toBeNull()
+  })
+
+  it('merges several files picked at once, deduplicating users and connections', async () => {
+    publish(JSON.stringify(demo()))
+    render(<App />)
+    await screen.findByTestId('canvas')
+
+    const docA = {
+      metadata: { source: 'collector', seed_id: '1' },
+      nodes: [
+        { id: '1', username: 'alice', displayName: 'Alice', depth: 0, status: 'expanded' },
+        { id: '2', username: 'bob', displayName: 'Bob', depth: 1, status: 'not_expanded' },
+      ],
+      edges: [{ source: '1', target: '2' }],
+    }
+    const docB = {
+      metadata: { source: 'collector', seed_id: '3' },
+      nodes: [
+        { id: '2', username: 'bob', displayName: 'Bob', depth: 2, status: 'expanded' },
+        { id: '3', username: 'carol', displayName: 'Carol', depth: 1, status: 'permission_denied' },
+      ],
+      edges: [
+        { source: '2', target: '1' },
+        { source: '2', target: '3' },
+      ],
+    }
+    const fileA = new File([JSON.stringify(docA)], 'a.json', { type: 'application/json' })
+    const fileB = new File([JSON.stringify(docB)], 'b.json', { type: 'application/json' })
+    fireEvent.change(screen.getByTestId('file-input'), { target: { files: [fileA, fileB] } })
+
+    expect(await screen.findByText('3 users · 2 connections')).toBeTruthy()
+    expect(status().textContent).toContain('a.json + b.json')
+    expect(screen.getByText(/Merged from 2 datasets/)).toBeTruthy()
+  })
+
+  it('filters by expansion status and shows the counts', async () => {
+    publish(JSON.stringify(demo()))
+    render(<App />)
+    await screen.findByTestId('canvas')
+    importFile(readFileSync(resolve(process.cwd(), 'src/test/collectorExport.fixture.json'), 'utf8'))
+    expect(await screen.findByText('5 users · 4 connections')).toBeTruthy()
+    // Wait for the collector graph (the demo also shows 5 users): its coverage note proves the swap.
+    expect(await screen.findByText(/Links between friends are unknown/)).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('checkbox', { name: /Temporary error/ }))
+    expect(await screen.findByText('1 drawn, selected null')).toBeTruthy()
+    fireEvent.click(screen.getByRole('checkbox', { name: /Temporary error/ }))
+    expect(await screen.findByText('5 drawn, selected null')).toBeTruthy()
   })
 
   it('shows an empty state for a graph without users', async () => {
