@@ -1,108 +1,129 @@
 # Collector
 
-Collects friendships between **consenting** Roblox users into `database/graph.db` and exports JSON you can open in the website. Read [Privacy and Roblox rules](../README.md#privacy-and-roblox-rules) first.
+Reads the friend list of **your own** Roblox account with your Open Cloud API key, stores it in a local SQLite database and exports JSON for the [website](../README.md). Persian guide: [README_FA.md](README_FA.md).
+
+Read [Privacy and Roblox rules](../README.md#privacy-and-roblox-rules) first.
 
 ## Setup
 
-Python 3.10 or newer. From the repository root:
+Python 3.11 or newer. From the repository root:
 
 ```bash
 python -m venv .venv
-source .venv/bin/activate          # Windows: .venv\Scripts\activate
-pip install -r collector/requirements.txt
+source .venv/bin/activate          # Windows (PowerShell): .venv\Scripts\Activate.ps1
+python -m pip install -r collector/requirements.txt
 ```
 
-### API key
+## API key
 
-Since 2 November 2026 the friends endpoints require authentication. This collector uses a Roblox **Open Cloud API key** and never your account cookie.
+Since 2 November 2026 Roblox's friend endpoints require authentication. The collector uses an **Open Cloud API key** and never your account cookie.
 
-1. Open the [API Keys page](https://create.roblox.com/dashboard/credentials) in the Creator Dashboard and create a key.
-2. Under *Access Permissions*, add the permission that grants the `friend:read` scope.
-3. Optional but recommended: restrict the key to your IP address.
-4. Copy `.env.example` to `.env` in the repository root and set `ROBLOX_API_KEY=...`. `.env` is git-ignored. Never commit or share the key.
+1. Open the [API Keys page](https://create.roblox.com/dashboard/credentials) in the Creator Dashboard and create a key with the account whose friends you want to see.
+2. Under *Access Permissions*, add the permission that grants the `friend:read` scope. Reading names needs no extra permission.
+3. Optional but recommended: restrict the key to your IP address and give it an expiry date.
 
-Roblox disables keys that are unused for 60 days; re-enable yours on the same page. Do not ask other people for their keys: that breaks Roblox's Third-Party App Policy.
+Treat the key like a password: never commit or share it, and don't ask other people for theirs. Roblox disables keys that are unused for 60 days; you can re-enable them on the same page.
+
+The collector asks for the key with a hidden prompt. For unattended runs, set the `ROBLOX_API_KEY` environment variable instead. It does not read `.env` files and never writes the key anywhere.
 
 ## Usage
 
 ```bash
-# 1. Add people who agreed to take part (usernames or IDs; @123 for a numeric username).
-python collector/main.py consent add YourName FriendName --note "asked in person, 3 Dec"
-python collector/main.py consent add --file members.txt     # one per line, # for comments
-python collector/main.py consent list
-
-# 2. Crawl breadth-first from yourself (depth 0-5, default 3).
-python collector/main.py crawl --seed YourName --depth 3
-
-# 3. Export.
-python collector/main.py export             # identified: exports/graph.json (stays local)
-python collector/main.py export --public --output exports/public.json    # optional pseudonymized copy
+python collector/collector.py          # collect (or continue), then export
 ```
 
-| Command | What it does |
+A run checks the key, reads your friend list page by page, looks up each friend's name and writes `data/exports/social_graph.json`. Import that file on the website. For a few hundred friends, expect a few minutes.
+
+| Option | What it does |
 | --- | --- |
-| `consent add / remove / list` | Manage the consent list. `remove` deletes everything stored about a person |
-| `crawl --seed USER [--depth N] [--refresh-after DAYS] [--max-requests N]` | New crawl; reuses friend lists younger than 7 days |
-| `resume [--max-requests N]` | Continue a paused crawl and retry failed users |
-| `status` | Members, connections and the last crawl's progress |
-| `export [--public] [--output PATH]` | Write the JSON file |
-| `demo [--output PATH] [--size N]` | Write synthetic demo data (no API access) |
+| *(none)* | Start or continue a collection, then export |
+| `--status` | Show what the database holds (no API) |
+| `--export` | Rewrite the JSON export (no API) |
+| `--check` | Check Python, packages, the data folder, the database and `ROBLOX_API_KEY` |
+| `--backup` | Write a verified, timestamped copy of the database to `data/backups/` |
+| `--restore FILE` | Replace the database with a backup; the current one is backed up first |
+| `--reset-state` | Forget an unfinished collection's position; collected data is kept |
+| `--delete-data` | Delete the database, exports, logs and backups (`--keep-backups` keeps those) |
+| `--yes` | Skip the confirmation for `--restore` and `--delete-data` |
+| `--accept-empty` | Accept an empty friend list although friends are stored |
+| `-v` | Show details |
 
-Global options go before the command: `python collector/main.py --db other.db -v status`.
+## How it behaves
 
-**Pause and resume:** press Ctrl+C once to pause after the current request, then run `resume`. Progress is saved after every user.
+**Stop and continue.** Progress is saved after every page and every name. Press Ctrl+C once to stop after the current request. Run the collector again within an hour to continue from the saved page; later, the list is read again from the start.
 
-**Incremental updates:** running `crawl` again only fetches lists that are older than `--refresh-after` days, or that were fetched before a new member was added (so that member's connections show up). `--refresh-after 0` refetches everything. A connection disappears once neither side reports it.
+**Updates.** Each completed run updates the friendships. A friend who is no longer listed is kept in the database as history but left out of new exports. An interrupted or failed run never removes anything. If Roblox suddenly returns an empty list, nothing changes unless you pass `--accept-empty`. Names are refreshed after 7 days.
 
-**After removing someone:** export again and delete older export files.
+**Account status**
 
-**Without `--output`,** `export --public` writes to `website/public/data/graph.json`, the file the website publishes. Don't commit that: the repository is public, and the deploy check accepts only demo data. `python collector/main.py demo` restores the demo.
+| Status | Meaning |
+| --- | --- |
+| `accessible` | The friend list was collected (you) |
+| `not_expanded` | The friend list was not collected (your friends) |
+| `inaccessible` | Roblox reports the account as not found; red on the website |
+| `temporary_error` | Could not be checked this time; tried again on the next run |
 
-## Request behavior
+**Requests**
 
-- Requests are spaced out: about 80 per minute for friend lists, and Roblox's documented limit is 100.
-- On `429` the collector waits for `retry-after` / `x-ratelimit-reset`. When a response says no quota is left, it waits for the reset.
-- Timeouts, network errors, `408` and `5xx` are retried with exponential back-off.
-- Redirects are not followed, and the key is only sent to `*.roblox.com` over HTTPS (or to localhost, for tests).
-- Errors: a `401`, or a `403` for the seed user, stops the crawl with a message; a `403` or "invalid user" for another member skips that member.
-
-Endpoints used:
-
-| Purpose | Endpoint | Auth |
+| Purpose | Endpoint | Pace |
 | --- | --- | --- |
-| Username → ID | `POST users.roblox.com/v1/usernames/users` | none |
-| Profiles | `GET apis.roblox.com/cloud/v2/users/{id}`, falling back to `POST users.roblox.com/v1/users` | API key / none |
-| Friend IDs | `GET friends.roblox.com/v1/users/{id}/friends/find` | API key (`friend:read`) |
+| Whose key is it | `POST apis.roblox.com/api-keys/v1/introspect` | once per run |
+| Friend IDs, 50 per page | `GET friends.roblox.com/v1/users/{id}/friends/find` | at most 80/min (Roblox: 100) |
+| Names | `GET apis.roblox.com/cloud/v2/users/{id}` | at most 600/min (Roblox: 1000) |
 
-`friends/find` is a web API that Roblox does not officially guarantee, so it may change. An unexpected response is reported as an error rather than treated as "no friends".
+- On `429` the collector waits as `retry-after` / `x-ratelimit-reset` asks. Timeouts, network errors, `408` and `5xx` are retried with exponential back-off; other errors are not retried.
+- Redirects are not followed, and the key is only sent to `*.roblox.com` over HTTPS (or to localhost, for tests).
+- `friends/find` is marked *experimental* by Roblox. An unexpected response is an error, never "no friends".
+
+## Files and privacy
+
+Everything is stored under `data/` (git-ignored):
+
+```
+data/Roblox_Social_Graph.db     SQLite database
+data/exports/social_graph.json  website import
+data/backups/                   database backups
+data/logs/collector.log         log, with the key redacted
+```
+
+On Linux and macOS these files are readable by you only. One collector at a time may write to a data folder.
 
 ## Settings
 
-Set in `.env` or as environment variables:
+Environment variables:
 
 | Variable | Default |
 | --- | --- |
-| `ROBLOX_API_KEY` | none (needed for `crawl` and `resume`) |
-| `RSG_DATABASE` | `database/graph.db` |
-| `RSG_FRIENDS_INTERVAL`, `RSG_USERS_INTERVAL`, `RSG_CLOUD_INTERVAL` | `0.75`, `2`, `0.25` seconds between requests |
-| `RSG_USERS_URL`, `RSG_FRIENDS_URL`, `RSG_CLOUD_URL` | Roblox hosts (used by tests) |
+| `ROBLOX_API_KEY` | none (hidden prompt) |
+| `ROBLOX_OWNER_ID` | none; if set, the key must belong to this user |
+| `RSG_DATA_DIR` | `data/` (not inside `website/`) |
+| `RSG_FRIENDS_INTERVAL`, `RSG_USERS_INTERVAL` | `0.75`, `0.1` seconds between requests |
+| `RSG_CONNECT_TIMEOUT`, `RSG_READ_TIMEOUT` | `10`, `30` seconds |
+| `RSG_MAX_RETRIES`, `RSG_BACKOFF_BASE` | `5` retries, `1` second |
+| `RSG_FRIENDS_URL`, `RSG_APIS_URL` | Roblox hosts (used by tests) |
 
 ## Troubleshooting
 
 | Message | Fix |
 | --- | --- |
-| `No members yet` | `consent add` yourself first |
-| `Unauthorized (401)` | Key mistyped, expired, disabled, or blocked by its IP restriction |
-| `Forbidden (403)` on the seed | Add the `friend:read` scope. If it persists, use your own account as the seed |
+| `Unauthorized (401)` | Key mistyped, expired, disabled or blocked by its IP restriction |
+| `Forbidden (403)` or a `friend:read` warning | Add the permission that grants `friend:read` |
 | `Rate limited (429)` | Nothing to do; it waits and continues |
-| `Refusing to write identified data` | Identified exports may only go to `exports/` or outside the repository |
+| `Roblox returned no friends, but N are stored` | Try later and check your privacy settings; use `--accept-empty` only if you really have no friends |
+| `Another collector is already working` | Wait for the other run to finish |
+| `The Python package 'requests' is missing` | Activate the virtual environment, then install the requirements |
+| PowerShell refuses to run `Activate.ps1` | Run `Set-ExecutionPolicy -Scope Process RemoteSigned` first |
 
-Exit codes: `0` success, `1` some users not found, `2` usage error, `3` authentication, `4` other Roblox error, `130` interrupted.
+Exit codes: `0` success, `1` cancelled, `2` setup or usage error, `3` authentication, `4` Roblox error, `5` database or export error, `130` interrupted.
+
+## Demo data
+
+`python collector/demo_data.py` rewrites the synthetic graph the public website shows. It uses no API.
 
 ## Tests
 
 ```bash
-pip install -r collector/requirements-dev.txt
+python -m pip install -r collector/requirements-dev.txt
 python -m pytest collector
 ```
 

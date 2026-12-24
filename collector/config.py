@@ -1,87 +1,144 @@
-"""Collector configuration.
+"""Paths and settings, read from environment variables.
 
-Priority (lowest to highest): built-in defaults, a local ``.env`` file in the
-repository root, environment variables, command-line flags.
+The API key comes from ``ROBLOX_API_KEY`` or a hidden prompt. The collector
+never writes it anywhere.
 """
 
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Mapping
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_DB_PATH = PROJECT_ROOT / "database" / "graph.db"
-DEFAULT_ENV_FILE = PROJECT_ROOT / ".env"
-EXPORTS_DIR = PROJECT_ROOT / "exports"
-DEFAULT_EXPORT_PATH = EXPORTS_DIR / "graph.json"
-PUBLIC_EXPORT_PATH = PROJECT_ROOT / "website" / "public" / "data" / "graph.json"
+DB_FILENAME = "Roblox_Social_Graph.db"
 
-DEFAULT_DEPTH = 3
-MAX_DEPTH = 5
-DEFAULT_REFRESH_AFTER_DAYS = 7.0
+# Printable ASCII without spaces: anything else is a copy/paste accident.
+_API_KEY_PATTERN = re.compile(r"[\x21-\x7e]+")
+
+
+class ConfigError(Exception):
+    """A setting is missing or invalid."""
 
 
 @dataclass(frozen=True)
-class Config:
-    """Runtime settings. ``api_key`` is excluded from ``repr`` so it is never logged."""
+class Paths:
+    data_dir: Path
 
+    @property
+    def database(self) -> Path:
+        return self.data_dir / DB_FILENAME
+
+    @property
+    def exports_dir(self) -> Path:
+        return self.data_dir / "exports"
+
+    @property
+    def export_file(self) -> Path:
+        return self.exports_dir / "social_graph.json"
+
+    @property
+    def backups_dir(self) -> Path:
+        return self.data_dir / "backups"
+
+    @property
+    def logs_dir(self) -> Path:
+        return self.data_dir / "logs"
+
+    @property
+    def log_file(self) -> Path:
+        return self.logs_dir / "collector.log"
+
+    @property
+    def lock_file(self) -> Path:
+        return self.data_dir / "collector.lock"
+
+    def create(self) -> None:
+        for folder in (self.data_dir, self.exports_dir, self.backups_dir, self.logs_dir):
+            folder.mkdir(parents=True, exist_ok=True)
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Runtime settings. ``api_key`` is left out of ``repr`` so it is never logged."""
+
+    paths: Paths
     api_key: str | None = field(default=None, repr=False)
-    database_path: Path = DEFAULT_DB_PATH
+    owner_id: int | None = None
 
-    users_base_url: str = "https://users.roblox.com"
-    friends_base_url: str = "https://friends.roblox.com"
-    cloud_base_url: str = "https://apis.roblox.com"
+    friends_url: str = "https://friends.roblox.com"
+    apis_url: str = "https://apis.roblox.com"
 
-    # Minimum seconds between requests. The documented limit for the friends
-    # endpoint with an API key is 100/minute; 0.75s keeps us at 80/minute.
-    friends_interval: float = 0.75
-    users_interval: float = 2.0
-    cloud_interval: float = 0.25
-
-    timeout: float = 15.0
+    connect_timeout: float = 10.0
+    read_timeout: float = 30.0
     max_retries: int = 5
+    max_rate_limit_waits: int = 10
     backoff_base: float = 1.0
     backoff_max: float = 60.0
-    max_rate_limit_waits: int = 10
-    page_size: int = 50  # /friends/find returns nothing for limits above 50
+    # Minimum seconds between requests. Documented limits with an API key are
+    # 100/minute for friends/find and 1000/minute for Get User.
+    friends_interval: float = 0.75
+    users_interval: float = 0.1
+    page_size: int = 50  # friends/find returns nothing for limits above 50
 
-    def with_overrides(self, **changes: object) -> "Config":
+    profile_refresh_days: float = 7.0
+    resume_window_seconds: float = 3600.0
+
+    def with_overrides(self, **changes: object) -> "Settings":
         return replace(self, **{k: v for k, v in changes.items() if v is not None})
 
 
-def read_env_file(path: Path) -> dict[str, str]:
-    """Parse a minimal ``KEY=VALUE`` file. Missing files yield an empty dict."""
-    values: dict[str, str] = {}
-    if not path.is_file():
-        return values
-    for raw in path.read_text(encoding="utf-8-sig").splitlines():  # tolerate a BOM
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        values[key.strip().removeprefix("export ").strip()] = value.strip().strip("'\"")
-    return values
+def parse_user_id(raw: object, name: str = "user ID") -> int:
+    text = str(raw).strip()
+    if not (text.isascii() and text.isdigit()) or int(text) <= 0:
+        raise ConfigError(f"{name} must be a positive number, got {text!r}")
+    return int(text)
 
 
-def load_config(env: Mapping[str, str] | None = None, env_file: Path | None = None) -> Config:
-    env = os.environ if env is None else env
-    merged = {**read_env_file(env_file or DEFAULT_ENV_FILE), **env}
+def check_api_key(key: str) -> str:
+    key = key.strip()
+    if not key:
+        raise ConfigError("The API key is empty")
+    if not _API_KEY_PATTERN.fullmatch(key):
+        # Never echo the value: this message goes to the screen and the log.
+        raise ConfigError("The API key contains spaces or unusual characters. Copy it again.")
+    return key
 
-    def number(name: str) -> float | None:
+
+def load_settings(env: Mapping[str, str] | None = None, root: Path = PROJECT_ROOT) -> Settings:
+    merged = dict(os.environ if env is None else env)
+
+    def number(name: str, kind: type = float, minimum: float = 0.0):
         raw = merged.get(name)
-        return float(raw) if raw not in (None, "") else None
+        if raw in (None, ""):
+            return None
+        try:
+            value = kind(raw)
+        except ValueError:
+            raise ConfigError(f"{name} must be a number, got {raw!r}") from None
+        if value < minimum:
+            raise ConfigError(f"{name} must be at least {minimum}")
+        return value
 
-    db = merged.get("RSG_DATABASE")
-    return Config().with_overrides(
-        api_key=merged.get("ROBLOX_API_KEY") or None,
-        database_path=Path(db).expanduser() if db else None,
-        users_base_url=merged.get("RSG_USERS_URL") or None,
-        friends_base_url=merged.get("RSG_FRIENDS_URL") or None,
-        cloud_base_url=merged.get("RSG_CLOUD_URL") or None,
+    key = merged.get("ROBLOX_API_KEY", "").strip() or None
+
+    owner = merged.get("ROBLOX_OWNER_ID", "").strip()
+    data_dir = merged.get("RSG_DATA_DIR", "").strip()
+    data_path = Path(data_dir).expanduser().resolve() if data_dir else root / "data"
+    if data_path.resolve().is_relative_to((root / "website").resolve()):
+        raise ConfigError("RSG_DATA_DIR must not be inside website/: that folder gets published")
+
+    return Settings(paths=Paths(data_path)).with_overrides(
+        api_key=key,
+        owner_id=parse_user_id(owner, "ROBLOX_OWNER_ID") if owner else None,
+        friends_url=merged.get("RSG_FRIENDS_URL") or None,
+        apis_url=merged.get("RSG_APIS_URL") or None,
+        connect_timeout=number("RSG_CONNECT_TIMEOUT", minimum=0.1),
+        read_timeout=number("RSG_READ_TIMEOUT", minimum=0.1),
+        max_retries=number("RSG_MAX_RETRIES", int),
+        backoff_base=number("RSG_BACKOFF_BASE"),
         friends_interval=number("RSG_FRIENDS_INTERVAL"),
         users_interval=number("RSG_USERS_INTERVAL"),
-        cloud_interval=number("RSG_CLOUD_INTERVAL"),
-        backoff_base=number("RSG_BACKOFF_BASE"),
     )

@@ -5,7 +5,7 @@ from __future__ import annotations
 import random
 from typing import Any
 
-from exporter import bfs_depths, graph_document
+from exporter import bfs_depths, graph_document, write_json
 
 ADJECTIVES = [
     "Amber", "Azure", "Cobalt", "Coral", "Crimson", "Dusty", "Ember", "Fern", "Frost", "Golden",
@@ -69,3 +69,22 @@ def demo_graph(size: int = 180, communities: int = 6, depth: int = 3, seed: int 
     return graph_document(
         nodes, edge_list, crawl_depth=depth, source="demo", generated_at=GENERATED_AT, seed_id="demo-1"
     )
+
+
+def main(argv: list[str] | None = None) -> int:
+    """``python collector/demo_data.py`` restores the public demo graph."""
+    import argparse
+    from pathlib import Path
+
+    from config import PROJECT_ROOT
+
+    parser = argparse.ArgumentParser(description="Write the synthetic demo graph (no Roblox data).")
+    parser.add_argument("--output", type=Path, default=PROJECT_ROOT / "website/public/data/graph.json")
+    args = parser.parse_args(argv)
+    write_json(demo_graph(), args.output, private=False)
+    print(f"Synthetic demo graph written to {args.output}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

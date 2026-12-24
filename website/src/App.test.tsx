@@ -3,6 +3,8 @@
  * jsdom cannot draw; the rest of the app runs for real.
  */
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { exportDocument } from './test/fixtures'
@@ -96,6 +98,10 @@ describe('App', () => {
     expect(within(details).getByRole('heading', { name: 'Carol' })).toBeTruthy()
     expect(within(details).getByText('1 step from seed')).toBeTruthy()
     expect(within(details).getByText('3 connections')).toBeTruthy()
+    const mutual = within(details).getByRole('region', { name: 'Mutual friends with Alice' })
+    expect(within(mutual).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      expect.stringContaining('Bob'),
+    ])
     const link = within(details).getByRole('link', { name: /Roblox profile/ })
     expect(link.getAttribute('href')).toBe('https://www.roblox.com/users/3/profile')
     expect(link.getAttribute('rel')).toContain('noopener')
@@ -125,6 +131,30 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('option', { name: /Dave/ }))
     expect(screen.getByTestId('canvas').textContent).toBe('5 drawn, selected 3')
     expect(screen.getByText('Filters were reset to show this user.')).toBeTruthy()
+  })
+
+  it('shows a collector export with unavailable accounts and unknown links', async () => {
+    publish(JSON.stringify(demo()))
+    render(<App />)
+    await screen.findByTestId('canvas')
+    importFile(readFileSync(resolve(process.cwd(), 'src/test/collectorExport.fixture.json'), 'utf8'))
+    expect(await screen.findByText(/Links between friends are unknown/)).toBeTruthy()
+    expect(status().textContent).toContain('graph.json · identified')
+    // The legend appears once the layout of the imported graph is ready.
+    const legend = await screen.findByRole('list', { name: 'Node colors' })
+    expect(within(legend).getByText('Unavailable')).toBeTruthy()
+
+    const search = screen.getByRole('combobox', { name: 'Search users' })
+    fireEvent.focus(search)
+    fireEvent.change(search, { target: { value: '5003' } })
+    fireEvent.keyDown(search, { key: 'Enter' })
+    const details = await screen.findByRole('complementary', { name: 'User details' })
+    expect(within(details).getByRole('heading', { name: 'User 5003' })).toBeTruthy()
+    expect(within(details).getByText('Unavailable account')).toBeTruthy()
+    expect(within(details).getByText('mutual unknown')).toBeTruthy()
+    const mutual = within(details).getByRole('region', { name: 'Mutual friends with Fake Owner' })
+    expect(mutual.textContent).toContain('Unknown: the friend list of User 5003 was not collected.')
+    expect(within(details).queryByRole('link', { name: /Roblox profile/ })).toBeNull()
   })
 
   it('shows an empty state for a graph without users', async () => {

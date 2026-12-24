@@ -7,10 +7,13 @@ export function UserSummary({ model, index, meta }: { model: GraphModel; index: 
   const count = degree(model, index)
   return (
     <>
-      <span className="dot" style={{ background: nodeColor(node.depth) }} aria-hidden="true" />
+      <span className="dot" style={{ background: nodeColor(node.depth, node.status) }} aria-hidden="true" />
       <span className="user-names">
         <span className="user-display">{node.displayName}</span>
-        <span className="user-handle">@{node.username}</span>
+        <span className="user-handle">
+          {node.unnamed ? 'Name not available' : `@${node.username}`}
+          {node.status === 'inaccessible' && ' · unavailable'}
+        </span>
       </span>
       <span className="user-meta">{meta ?? `${count} ${count === 1 ? 'link' : 'links'}`}</span>
     </>

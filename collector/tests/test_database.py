@@ -1,78 +1,242 @@
-from database import Database
+import sqlite3
+from contextlib import closing
+
+import pytest
+
+import database
+from database import (
+    Database,
+    DatabaseError,
+    backup_database,
+    restore_database,
+    verify_database,
+)
 
 
-def test_member_crud_and_persistence(tmp_path):
-    path = tmp_path / "graph.db"
-    with Database(path) as db:
-        assert db.add_member(5, "eve", "Eve", "asked on Discord") is True
-        assert db.add_member(5, "eve2", "Eve") is False  # second add only refreshes the name
-        assert db.get_member(5).username == "eve2"
-        assert db.find_member_by_name("EVE2").user_id == 5
-        assert db.count_members() == 1
-    with Database(path) as db:  # reopening keeps the data
-        assert [m.user_id for m in db.list_members()] == [5]
-        assert db.remove_member(5) is True
-        assert db.remove_member(5) is False
-        assert db.count_members() == 0
+def read_list(db, owner, friends, *, per_page=2):
+    """Save a friend list page by page, as the collector does."""
+    for start in range(0, max(len(friends), 1), per_page):
+        chunk = friends[start : start + per_page]
+        more = start + per_page < len(friends)
+        db.save_page(owner, [(f, False) for f in chunk], hidden=0, next_cursor=f"c{start}" if more else None)
 
 
-def test_friend_list_keeps_only_members_and_deduplicates(db):
-    for uid in (1, 2, 3):
-        db.add_member(uid, f"u{uid}", f"U{uid}")
-    assert db.save_friend_list(1, [2, 3, 2, 999, 1, -1]) == 2
-    assert db.save_friend_list(2, [1]) == 1
-    assert db.connections() == [(1, 2), (1, 3)]
-    assert db.get_member(1).friends_total == 5  # 1,2,3,999,-1: only counted, strangers not stored
-    stored = db.conn.execute("SELECT COUNT(*) FROM connections WHERE user_a = 999 OR user_b = 999").fetchone()[0]
-    assert stored == 0
+def collect_run(db, owner, friends):
+    db.upsert_user(owner)
+    run_id = db.start_run(owner)
+    read_list(db, owner, friends)
+    return run_id, db.complete_run(run_id)
 
 
-def test_refresh_removes_only_edges_nobody_reports(db):
-    for uid in (1, 2, 3):
-        db.add_member(uid, f"u{uid}", f"U{uid}")
-    db.save_friend_list(1, [2, 3])
-    db.save_friend_list(2, [1])
-    db.save_friend_list(1, [])  # user 1's list is now empty (e.g. hidden)
-    assert db.connections() == [(1, 2)]  # still reported by user 2
-    db.save_friend_list(2, [])
-    assert db.connections() == []
+def rows(db, sql):
+    return [tuple(row) for row in db.conn.execute(sql)]
 
 
-def test_removing_a_member_cascades(db):
-    for uid in (1, 2, 3):
-        db.add_member(uid, f"u{uid}", f"U{uid}")
-    db.save_friend_list(1, [2, 3])
-    db.remove_member(2)
-    assert db.connections() == [(1, 3)]
+def test_initialisation_creates_the_schema(db):
+    tables = {row[0] for row in db.conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    assert database.REQUIRED_TABLES <= tables
+    assert db.schema_version() == len(database.MIGRATIONS) == 1
+    assert db.conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
+    assert db.conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
 
 
-def test_removed_member_leaves_no_trace_on_disk(tmp_path):
-    with Database(tmp_path / "graph.db") as db:
-        db.add_member(1, "keeper_name", "Keeper")
-        db.add_member(2, "forget_me_name", "Forget Me")
-        db.save_friend_list(2, [1])
-        db.remove_member(2)
-        on_disk = b"".join(p.read_bytes() for p in tmp_path.iterdir())
-    assert b"keeper_name" in on_disk  # the scan does see stored names
-    assert b"forget_me_name" not in on_disk
+def test_reopening_keeps_the_data(paths):
+    with Database(paths.database) as db:
+        collect_run(db, 1, [2, 3])
+    with Database(paths.database) as db:
+        assert db.current_friend_ids(1) == [2, 3]
 
 
-def test_queue_is_breadth_first_and_keeps_lowest_depth(db):
-    crawl = db.create_crawl(seed_id=1, max_depth=3, refresh_after_days=7)
-    db.enqueue(crawl.id, [20, 30], 2)
-    db.enqueue(crawl.id, [10], 1)
-    db.enqueue(crawl.id, [10, 20], 3)  # ignored: already queued with a lower depth
-    order = []
-    while item := db.next_pending(crawl.id):
-        order.append(item)
-        db.set_queue_state(crawl.id, item[0], "done")
-    assert order == [(1, 0), (10, 1), (20, 2), (30, 2)]
-    assert db.queue_counts(crawl.id) == {"pending": 0, "done": 4, "failed": 0}
+def test_new_migrations_upgrade_and_back_up_first(paths, monkeypatch):
+    with Database(paths.database) as db:
+        collect_run(db, 1, [2])
+    monkeypatch.setattr(database, "MIGRATIONS", [*database.MIGRATIONS, ("ALTER TABLE users ADD COLUMN note TEXT",)])
+    with Database(paths.database, backups_dir=paths.backups_dir) as db:
+        assert db.schema_version() == 2
+        assert db.conn.execute("SELECT note FROM users WHERE user_id = 2").fetchone()[0] is None
+    [backup] = paths.backups_dir.glob("*before-migration-v1*.db")
+    with closing(sqlite3.connect(backup)) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
 
 
-def test_new_crawl_supersedes_unfinished_one(db):
-    first = db.create_crawl(1, 1, 7)
-    second = db.create_crawl(1, 2, 7)
-    assert db.get_crawl(first.id).status == "superseded"
-    assert db.latest_crawl(("running",)).id == second.id
-    assert db.next_pending(first.id) is None
+def test_a_failing_migration_changes_nothing(paths, monkeypatch):
+    with Database(paths.database) as db:
+        collect_run(db, 1, [2])
+    broken = ("ALTER TABLE users ADD COLUMN note TEXT", "CREATE TABLE users (x)")
+    monkeypatch.setattr(database, "MIGRATIONS", [*database.MIGRATIONS, broken])
+    with pytest.raises(DatabaseError):
+        Database(paths.database, backups_dir=paths.backups_dir)
+    with closing(sqlite3.connect(paths.database)) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert "note" not in [row[1] for row in conn.execute("PRAGMA table_info(users)")]
+
+
+def test_newer_or_foreign_files_are_refused(paths):
+    with closing(sqlite3.connect(paths.database)) as conn:
+        conn.execute("PRAGMA user_version = 99")
+    with pytest.raises(DatabaseError, match="newer"):
+        Database(paths.database)
+    paths.database.write_bytes(b"this is not a database" * 100)
+    with pytest.raises(DatabaseError, match="Cannot open"):
+        Database(paths.database)
+
+
+def test_users_are_updated_not_duplicated(paths):
+    times = iter(["2026-12-01T00:00:00.000000Z", "2026-12-02T00:00:00.000000Z"])
+    with Database(paths.database, now=lambda: next(times)) as db:
+        db.upsert_user(5, {"has_verified_badge": True})
+        db.upsert_user(5)
+        assert rows(db, "SELECT first_seen, last_seen, metadata_json FROM users") == [
+            ("2026-12-01T00:00:00.000000Z", "2026-12-02T00:00:00.000000Z", '{"has_verified_badge":true}')
+        ]
+
+
+def test_constraints_reject_bad_rows(db):
+    db.upsert_user(1)
+    insert = "INSERT INTO friendships (user_id, friend_user_id, source, collected_at, first_seen) VALUES "
+    with pytest.raises(sqlite3.IntegrityError):  # unknown friend
+        db.conn.execute(insert + "(1, 2, 't', 'now', 'now')")
+    with pytest.raises(sqlite3.IntegrityError):  # self-friendship
+        db.conn.execute(insert + "(1, 1, 't', 'now', 'now')")
+    with pytest.raises(sqlite3.IntegrityError):
+        db.upsert_user(0)
+
+
+def test_duplicates_across_pages_are_stored_once(db):
+    db.upsert_user(1)
+    run_id = db.start_run(1)
+    db.save_page(1, [(2, False), (3, False)], hidden=0, next_cursor="a")
+    db.save_page(1, [(3, False), (4, False)], hidden=1, next_cursor=None)
+    assert db.listed_friend_count(run_id) == 3
+    assert db.complete_run(run_id) == (3, 0)
+    run = db.get_run(run_id)
+    assert (run["status"], run["pages_collected"], run["users_collected"], run["hidden_entries"]) == (
+        "completed",
+        2,
+        3,
+        1,
+    )
+    assert db.get_state(1) is None
+
+
+def test_history_is_kept_when_friendships_end_and_return(db):
+    collect_run(db, 1, [2, 3])
+    _, changes = collect_run(db, 1, [3, 4])
+    assert changes == (1, 1)
+    assert db.current_friend_ids(1) == [3, 4]
+    ended = rows(db, "SELECT friend_user_id, is_current, ended_at IS NOT NULL FROM friendships WHERE friend_user_id = 2")
+    assert ended == [(2, 0, 1)]
+    assert db.counts(1) | {"accounts": None} == {
+        "users": 4,
+        "friendships": 3,
+        "current": 2,
+        "historical": 1,
+        "accounts": None,
+    }
+
+    _, changes = collect_run(db, 1, [2, 3, 4])
+    assert changes == (1, 0)
+    assert rows(db, "SELECT is_current, ended_at FROM friendships WHERE friend_user_id = 2") == [(1, None)]
+    # Every run keeps what it saw.
+    assert rows(db, "SELECT run_id, COUNT(*) FROM run_friends GROUP BY run_id") == [(1, 2), (2, 2), (3, 3)]
+
+
+def test_an_incomplete_run_cannot_be_applied(db):
+    collect_run(db, 1, [2, 3])
+    run_id = db.start_run(1)
+    db.save_page(1, [(9, False)], hidden=0, next_cursor="more")
+    with pytest.raises(DatabaseError):
+        db.complete_run(run_id)
+    db.stop_run(run_id, "failed", "boom")
+    assert db.current_friend_ids(1) == [2, 3]
+    assert db.get_state(1)["status"] == "failed"
+
+
+def test_restarting_a_traversal_drops_entries_only_seen_before(db):
+    db.upsert_user(1)
+    run_id = db.start_run(1)
+    db.save_page(1, [(2, False), (3, False)], hidden=0, next_cursor="old")
+    db.restart_traversal(1)
+    state = db.get_state(1)
+    assert (state["traversal"], state["cursor"], state["last_successful_page"]) == (2, None, 0)
+    db.save_page(1, [(3, False), (4, False)], hidden=0, next_cursor=None)
+    db.complete_run(run_id)
+    assert db.current_friend_ids(1) == [3, 4]
+    assert db.get_user(2) is not None  # collected records stay
+
+
+def test_abandoning_keeps_records(db):
+    db.upsert_user(1)
+    run_id = db.start_run(1)
+    db.save_page(1, [(2, False)], hidden=0, next_cursor="x")
+    assert db.abandon(1, "reset by the user")
+    assert db.get_state(1) is None
+    assert db.get_run(run_id)["status"] == "abandoned"
+    assert rows(db, "SELECT friend_user_id FROM run_friends") == [(2,)]
+    assert not db.abandon(1, "again")
+
+
+def test_status_rules(db):
+    db.upsert_user(2)
+    db.record_status(2, "inaccessible", "gone")
+    db.record_status(2, "temporary_error", "timeout")
+    assert db.get_user(2)["account_status"] == "inaccessible"  # no new information
+    db.record_profile(2, "name", "Name")
+    assert db.get_user(2)["account_status"] == "not_expanded"
+    db.record_status(2, "temporary_error", "timeout")
+    assert db.get_user(2)["account_status"] == "temporary_error"
+    assert db.get_user(2)["username"] == "name"  # earlier data kept
+
+
+def test_profiles_are_requested_once_per_run(db):
+    db.upsert_user(1)
+    run_id = db.start_run(1)
+    db.save_page(1, [(2, False), (3, False), (4, False)], hidden=0, next_cursor=None)
+    assert db.profiles_needed(run_id, "1970-01-01T00:00:00.000000Z") == [2, 3, 4]
+    db.record_profile(2, "two", "Two")
+    db.record_status(3, "temporary_error", "x")
+    assert db.profiles_needed(run_id, "1970-01-01T00:00:00.000000Z") == [4]
+
+
+def test_backup_is_verified_and_never_overwrites(paths):
+    with Database(paths.database) as db:
+        collect_run(db, 1, [2])
+        first = backup_database(paths.database, paths.backups_dir)  # while open
+    second = backup_database(paths.database, paths.backups_dir)
+    assert first != second
+    assert verify_database(first) == verify_database(second) == 1
+    assert not list(paths.backups_dir.glob("*-wal"))
+
+
+def test_restore_replaces_data_and_keeps_the_previous_one(paths):
+    with Database(paths.database) as db:
+        collect_run(db, 1, [2])
+    old = backup_database(paths.database, paths.backups_dir)
+    with Database(paths.database) as db:
+        collect_run(db, 1, [2, 3])
+    previous = restore_database(old, paths.database, paths.backups_dir)
+    with Database(paths.database) as db:
+        assert db.current_friend_ids(1) == [2]
+    assert "before-restore" in previous.name
+    with closing(sqlite3.connect(previous)) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM friendships WHERE is_current = 1").fetchone()[0] == 2
+
+
+def test_restore_refuses_bad_files_and_saves_a_damaged_database(paths, tmp_path):
+    with Database(paths.database) as db:
+        collect_run(db, 1, [2])
+    good = backup_database(paths.database, paths.backups_dir)
+    junk = tmp_path / "junk.db"
+    junk.write_bytes(b"junk" * 500)
+    empty = tmp_path / "empty.db"
+    with closing(sqlite3.connect(empty)) as conn:
+        conn.execute("CREATE TABLE t (x)")
+    for bad in (junk, empty, tmp_path / "missing.db", paths.database):
+        with pytest.raises(DatabaseError):
+            restore_database(bad, paths.database, paths.backups_dir)
+
+    paths.database.write_bytes(b"damaged" * 500)
+    previous = restore_database(good, paths.database, paths.backups_dir)
+    assert previous.read_bytes().startswith(b"damaged")
+    with Database(paths.database) as db:
+        assert db.current_friend_ids(1) == [2]

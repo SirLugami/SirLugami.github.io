@@ -17,7 +17,7 @@ export function toElements(model: GraphModel, positions: Float32Array): cytoscap
       id: nodeKey(index),
       index,
       label: node.displayName,
-      color: nodeColor(node.depth),
+      color: nodeColor(node.depth, node.status),
       size: nodeSize(degree(model, index)),
     },
     position: { x: positions[2 * index], y: positions[2 * index + 1] },

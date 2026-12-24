@@ -143,6 +143,23 @@ export function shortestPath(model: GraphModel, from: number, to: number): numbe
   return null
 }
 
+/** False when the collector did not read this user's friend list. */
+export function friendListKnown(model: GraphModel, index: number): boolean {
+  const status = model.nodes[index].status
+  return status === undefined || status === 'accessible'
+}
+
+/** A shared-connection count is only complete when both users' friend lists were collected. */
+export function mutualKnown(model: GraphModel, a: number, b: number): boolean {
+  return friendListKnown(model, a) && friendListKnown(model, b)
+}
+
+/** Users connected to both `a` and `b`, by name. Incomplete unless `mutualKnown`. */
+export function mutualFriends(model: GraphModel, a: number, b: number): number[] {
+  const others = new Set(model.neighbors[b])
+  return model.neighbors[a].filter((i) => others.has(i)).sort((x, y) => compareNames(model, x, y))
+}
+
 /** For each neighbor of `index`, how many connections they share with it. */
 export function mutualCounts(model: GraphModel, index: number): Map<number, number> {
   const mine = new Set(model.neighbors[index])
