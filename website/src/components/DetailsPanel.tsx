@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react'
-import { depthLabel, nodeColor } from '../graph/appearance'
+import { STATUS_LABELS, depthLabel, nodeColor } from '../graph/appearance'
 import {
   compareNames,
   degree,
+  edgeInfoBetween,
   friendListKnown,
   mutualCounts,
   mutualFriends,
@@ -35,16 +36,34 @@ export function DetailsPanel(props: Props) {
   const [showAll, setShowAll] = useState(false)
   const mutual = useMemo(() => mutualCounts(model, index), [model, index])
   const connections = useMemo(
-    () => [...model.neighbors[index]].sort((a, b) => degree(model, b) - degree(model, a) || compareNames(model, a, b)),
-    [model, index],
+    () =>
+      [...model.neighbors[index]].sort(
+        (a, b) =>
+          (mutual.get(b) ?? 0) - (mutual.get(a) ?? 0) ||
+          degree(model, b) - degree(model, a) ||
+          compareNames(model, a, b),
+      ),
+    [model, index, mutual],
   )
   const anonymized = model.metadata.source === 'anonymized'
   const color = nodeColor(node.depth, node.status)
   const mutualLabel = (other: number) => {
     const count = mutual.get(other) ?? 0
-    if (mutualKnown(model, index, other)) return `${count} mutual`
-    return count > 0 ? `≥ ${count} mutual` : 'mutual unknown'
+    const base = mutualKnown(model, index, other)
+      ? `${count} mutual`
+      : count > 0
+        ? `≥ ${count} mutual`
+        : 'mutual unknown'
+    const info = edgeInfoBetween(model, index, other)
+    const firstSource = info?.sources?.[0]
+    if (!firstSource) return base
+    const extra = (info?.sources?.length ?? 1) > 1 ? ` +${(info?.sources?.length ?? 1) - 1}` : ''
+    return `${base} · ${shortSource(firstSource)}${extra}`
   }
+  const nodeSource = node.sources?.length ? node.sources.join(', ') : model.metadata.source
+  const checkedDate = node.lastCheckedAt
+    ? new Date(node.lastCheckedAt).toLocaleDateString(undefined, { dateStyle: 'medium' })
+    : undefined
 
   return (
     <aside className="details" aria-label="User details">
@@ -68,9 +87,11 @@ export function DetailsPanel(props: Props) {
         <span className="chip">
           {format(connections.length)} {connections.length === 1 ? 'connection' : 'connections'}
         </span>
-        {node.status === 'inaccessible' && <span className="chip chip-unavailable">Unavailable account</span>}
-        {node.status === 'not_expanded' && <span className="chip">Friends not collected</span>}
-        {node.status === 'temporary_error' && <span className="chip">Not checked (temporary error)</span>}
+        {node.status !== undefined && (
+          <span className={`chip${node.status === 'friend_not_available' ? ' chip-unavailable' : ''}`}>
+            {node.status === 'expanded' ? 'Friend list collected' : STATUS_LABELS[node.status]}
+          </span>
+        )}
       </div>
 
       <dl className="facts">
@@ -80,6 +101,24 @@ export function DetailsPanel(props: Props) {
           <>
             <dt title="Includes friends who are not part of this graph">Roblox friends</dt>
             <dd>{format(node.friendCount)}</dd>
+          </>
+        )}
+        {node.status !== undefined && (
+          <>
+            <dt>Friend list</dt>
+            <dd>{STATUS_LABELS[node.status]}</dd>
+          </>
+        )}
+        {nodeSource && (
+          <>
+            <dt>Data source</dt>
+            <dd>{nodeSource}</dd>
+          </>
+        )}
+        {checkedDate && (
+          <>
+            <dt>Last checked</dt>
+            <dd>{checkedDate}</dd>
           </>
         )}
       </dl>
@@ -130,7 +169,7 @@ export function DetailsPanel(props: Props) {
           <p className="hint">No connections to other users in this graph.</p>
         ) : (
           <>
-            {node.status !== undefined && node.status !== 'accessible' && (
+            {node.status !== undefined && node.status !== 'expanded' && (
               <p className="hint">Only links from collected friend lists are shown.</p>
             )}
             <UserList
@@ -179,6 +218,13 @@ function MutualFriends(props: { model: GraphModel; index: number; seed: number; 
       )}
     </section>
   )
+}
+
+/** Shorten collector provenance labels for the connections list. */
+function shortSource(source: string): string {
+  if (source.includes('friends/find')) return 'friends/find'
+  if (source.includes('Get User')) return 'Get User'
+  return source.length > 24 ? `${source.slice(0, 23)}…` : source
 }
 
 function initials(name: string): string {

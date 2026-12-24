@@ -26,7 +26,7 @@ def fixture_database(path) -> Database:
         db.save_page(OWNER, [(friend, False) for friend in friends], hidden=1, next_cursor=None)
         db.complete_run(db.get_state(OWNER)["run_id"])
     db.record_profile(5002, "FakeFriendA", "Friend A")
-    db.record_status(5003, "inaccessible", "Get User: not found (404)")
+    db.record_status(5003, "friend_not_available", "Get User: not found (404)")
     db.record_profile(5004, "FakeFriendC", "FakeFriendC")
     db.record_status(5005, "temporary_error", "HTTP 503")
     return db
@@ -52,7 +52,7 @@ def test_metadata_describes_real_data_and_its_limits(exported):
     assert meta["counts"] == {
         "current_friendships": 4,
         "historical_friendships": 1,
-        "accounts": {"accessible": 1, "not_expanded": 2, "inaccessible": 1, "temporary_error": 1},
+        "accounts": {"expanded": 1, "not_expanded": 2, "friend_not_available": 1, "temporary_error": 1},
     }
     assert any("friends/find" in source for source in meta["data_sources"])
 
@@ -61,14 +61,18 @@ def test_nodes_and_edges(exported):
     nodes = by_id(exported)
     assert exported["nodes"][0]["id"] == "5001"
     assert "5006" not in nodes  # historical friendships are not current edges
-    assert exported["edges"] == [{"source": "5001", "target": str(f)} for f in (5002, 5003, 5004, 5005)]
+    assert [(e["source"], e["target"]) for e in exported["edges"]] == [
+        ("5001", str(f)) for f in (5002, 5003, 5004, 5005)
+    ]
+    assert all(e["sources"] and e["collectedAt"] for e in exported["edges"])  # relationship provenance
     owner = nodes["5001"]
-    assert (owner["depth"], owner["status"], owner["directCount"], owner["friendCount"]) == (0, "accessible", 4, 5)
+    assert (owner["depth"], owner["status"], owner["directCount"], owner["friendCount"]) == (0, "expanded", 4, 5)
+    assert owner["lastCheckedAt"] and owner["sources"]
     friend = nodes["5002"]
     assert (friend["depth"], friend["status"], friend["mutualFriendCount"]) == (1, "not_expanded", None)
     assert friend["profileUrl"] == "https://www.roblox.com/users/5002/profile"
     gone = nodes["5003"]
-    assert gone["status"] == "inaccessible"
+    assert gone["status"] == "friend_not_available"
     assert "profileUrl" not in gone
     assert (nodes["5005"]["username"], nodes["5005"]["status"]) == (None, "temporary_error")
 

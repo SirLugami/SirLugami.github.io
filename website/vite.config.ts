@@ -36,6 +36,9 @@ function contentSecurityPolicy(): Plugin {
 export default defineConfig({
   // A user site (https://<user>.github.io/) is served from the domain root.
   base: '/',
+  // Local dev/preview only: let the Arena sandbox preview host load the page.
+  server: { allowedHosts: ['.e2b.app'] },
+  preview: { allowedHosts: ['.e2b.app'] },
   plugins: [react(), contentSecurityPolicy()],
   build: {
     target: 'es2022',

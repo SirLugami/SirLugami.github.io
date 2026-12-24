@@ -1,8 +1,11 @@
 import { degree, neighborhood, type GraphModel } from './model'
+import type { ExpansionStatus } from './types'
 
 export interface Filters {
   /** Show users at most this many steps from the seed (null: all). */
   maxDepth: number | null
+  /** Expansion statuses to show (empty: all). */
+  statuses: ExpansionStatus[]
   minConnections: number
   hideUnconnected: boolean
   /** Show only the selected user's neighborhood of this many steps (0: off). */
@@ -11,6 +14,7 @@ export interface Filters {
 
 export const DEFAULT_FILTERS: Filters = {
   maxDepth: null,
+  statuses: [],
   minConnections: 0,
   hideUnconnected: false,
   focusHops: 0,
@@ -18,7 +22,11 @@ export const DEFAULT_FILTERS: Filters = {
 
 export function isFiltering(filters: Filters): boolean {
   return (
-    filters.maxDepth !== null || filters.minConnections > 0 || filters.hideUnconnected || filters.focusHops > 0
+    filters.maxDepth !== null ||
+    filters.statuses.length > 0 ||
+    filters.minConnections > 0 ||
+    filters.hideUnconnected ||
+    filters.focusHops > 0
   )
 }
 
@@ -28,7 +36,11 @@ export function computeVisibility(model: GraphModel, filters: Filters, selected:
   const { maxDepth, minConnections, hideUnconnected, focusHops } = filters
 
   model.nodes.forEach((node, i) => {
-    if (maxDepth !== null && node.depth !== undefined && node.depth > maxDepth) visible[i] = 0
+    // Datasets without a status (demo/anonymized) are treated as expanded,
+    // matching how mutual counts treat them: their edges are complete.
+    const status = node.status ?? 'expanded'
+    if (filters.statuses.length > 0 && !filters.statuses.includes(status)) visible[i] = 0
+    else if (maxDepth !== null && node.depth !== undefined && node.depth > maxDepth) visible[i] = 0
     else if (degree(model, i) < minConnections) visible[i] = 0
   })
 

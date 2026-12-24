@@ -32,7 +32,7 @@ python collector/collector.py      # asks for your API key; input is hidden
 
 Create the key on the [API Keys page](https://create.roblox.com/dashboard/credentials) of the Creator Dashboard with the `friend:read` permission. Details are in the [collector guide](collector/README.md#api-key).
 
-Then open <https://SirLugami.github.io/>, click **Import JSON** and choose `data/exports/social_graph.json` (or drag it onto the page). The file is read in your browser only: the site has no server to send it to, and its Content Security Policy blocks requests to other origins. Reloading the page brings back the demo.
+Then open <https://SirLugami.github.io/>, click **Import JSON** and choose `data/exports/social_graph.json` (or drag it onto the page; selecting several files merges them). The file is read in your browser only: the site has no server to send it to, and its Content Security Policy blocks requests to other origins. Reloading the page brings back the demo.
 
 ## Privacy and Roblox rules
 
@@ -54,9 +54,9 @@ npm run dev        # http://localhost:5173/
 - Force-directed graph with zoom, pan, drag, fit-to-screen and a legend (distance from the seed user, who is you in your own export; unavailable accounts)
 - Search by username, display name or ID; keyboard shortcuts `/` search, `+` `-` zoom, `F` fit, `Esc` close
 - Details panel: direct connections, mutual friends (listed and counted where known), account status, profile link, focus on a user's circle, shortest path between two users
-- Statistics: users, connections, average, groups, density, unconnected, most connected
-- Filters: distance from the seed, minimum connections, hide unconnected, names on/off
-- JSON import with validation; clear loading, empty and error states; a badge that shows where the data came from
+- Statistics: users, connections, average, groups, density, unconnected, communities, users and connections per depth, most connected and most mutual links
+- Filters: maximum depth, expansion status, minimum connections, hide unconnected, names on/off
+- JSON import with validation: pick or drop **several** authorized datasets at once to merge them (users and connections deduplicated, depth keeps the minimum, provenance kept); clear loading, empty and error states; a badge that shows where the data came from
 - Responsive: on small screens the panels become a drawer and a bottom sheet
 
 Other scripts: `npm test`, `npm run typecheck`, `npm run build`, `npm run preview`.
@@ -79,11 +79,12 @@ The collector writes, and the website reads (shortened; more metadata fields are
     "coverage": "owner_friends_only"
   },
   "nodes": [
-    { "id": "1001", "username": "ExampleOwner", "displayName": "Owner", "depth": 0, "status": "accessible",
+    { "id": "1001", "username": "ExampleOwner", "displayName": "Owner", "depth": 0, "status": "expanded",
+      "sources": ["Roblox friends/find (Open Cloud API key, friend:read)"], "lastCheckedAt": "2026-12-22T12:00:00.000000Z",
       "profileUrl": "https://www.roblox.com/users/1001/profile", "directCount": 2, "friendCount": 2 },
     { "id": "1002", "username": "ExampleFriend", "displayName": "Friend", "depth": 1, "status": "not_expanded",
       "profileUrl": "https://www.roblox.com/users/1002/profile", "directCount": 1, "mutualFriendCount": null },
-    { "id": "1003", "username": null, "displayName": null, "depth": 1, "status": "inaccessible",
+    { "id": "1003", "username": null, "displayName": null, "depth": 1, "status": "friend_not_available",
       "directCount": 1, "mutualFriendCount": null }
   ],
   "edges": [{ "source": "1001", "target": "1002" }, { "source": "1001", "target": "1003" }]
@@ -96,13 +97,21 @@ The collector writes, and the website reads (shortened; more metadata fields are
 | `nodes[].username`, `displayName` | `null` if the collector has no name; the site then shows the ID |
 | `nodes[].profileUrl` | Optional; only `roblox.com` profile links are used; omitted for unavailable accounts |
 | `nodes[].depth` | Optional; steps from the owner (the seed) |
-| `nodes[].status` | Optional: `accessible`, `not_expanded` (friend list not collected), `inaccessible` (red) or `temporary_error` |
+| `nodes[].status` | Optional expansion status: `expanded` (friend list read), `not_expanded` (not checked yet; pale outline ring), `friend_not_available` (red), `temporary_error` (yellow with a pale ring) or `permission_denied` (orange). Older exports with `accessible`/`inaccessible` still import and are mapped |
+| `nodes[].lastCheckedAt` | Optional: when this user's data/status was last checked |
+| `nodes[].sources`, `edges[].sources` | Optional provenance: the datasets that reported this user/relationship (`edges[]` may also carry `collectedAt`) |
 | `nodes[].friendCount` | Owner only: all friends Roblox lists, including entries it hides |
 | `edges[]` | Undirected friendship; each pair appears once |
 | `metadata.source` | `collector` (identified data), `demo`, or `anonymized` |
-| `metadata.coverage` | `owner_friends_only`: links between friends were not collected |
+| `metadata.coverage` | `owner_friends_only`: links between friends were not collected. `multi_source`: merged from several datasets |
 
 The site skips broken entries (duplicates, unknown IDs, self-links) with a visible warning.
+
+### Merging several datasets
+
+Select several authorized JSON files in the import dialog (or drop several files at once) and the site merges them locally: users are deduplicated by Roblox user ID, edges by their endpoint pair, depth keeps the minimum discovered value, and provenance is preserved. Conflicts never overwrite better data with weaker data — a real name beats a missing one, a conclusive expansion status beats a temporary failure, and only a newer check replaces an older name. Relationships are shown only when a dataset actually reported them; anything a dataset did not collect stays unknown, never guessed.
+
+The collector itself is unchanged in what it may read: only your own account's friend list, with your own API key. Deeper levels (depth 2+) can appear when you merge in other authorized datasets that legitimately collected those relationships.
 
 ## Deployment
 

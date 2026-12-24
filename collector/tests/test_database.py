@@ -35,7 +35,7 @@ def rows(db, sql):
 def test_initialisation_creates_the_schema(db):
     tables = {row[0] for row in db.conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert database.REQUIRED_TABLES <= tables
-    assert db.schema_version() == len(database.MIGRATIONS) == 1
+    assert db.schema_version() == len(database.MIGRATIONS) == 2
     assert db.conn.execute("PRAGMA foreign_keys").fetchone()[0] == 1
     assert db.conn.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
 
@@ -52,11 +52,11 @@ def test_new_migrations_upgrade_and_back_up_first(paths, monkeypatch):
         collect_run(db, 1, [2])
     monkeypatch.setattr(database, "MIGRATIONS", [*database.MIGRATIONS, ("ALTER TABLE users ADD COLUMN note TEXT",)])
     with Database(paths.database, backups_dir=paths.backups_dir) as db:
-        assert db.schema_version() == 2
+        assert db.schema_version() == 3
         assert db.conn.execute("SELECT note FROM users WHERE user_id = 2").fetchone()[0] is None
-    [backup] = paths.backups_dir.glob("*before-migration-v1*.db")
+    [backup] = paths.backups_dir.glob("*before-migration-v2*.db")
     with closing(sqlite3.connect(backup)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
 
 
 def test_a_failing_migration_changes_nothing(paths, monkeypatch):
@@ -67,7 +67,7 @@ def test_a_failing_migration_changes_nothing(paths, monkeypatch):
     with pytest.raises(DatabaseError):
         Database(paths.database, backups_dir=paths.backups_dir)
     with closing(sqlite3.connect(paths.database)) as conn:
-        assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 2
         assert "note" not in [row[1] for row in conn.execute("PRAGMA table_info(users)")]
 
 
@@ -178,14 +178,51 @@ def test_abandoning_keeps_records(db):
 
 def test_status_rules(db):
     db.upsert_user(2)
-    db.record_status(2, "inaccessible", "gone")
+    db.record_status(2, "friend_not_available", "gone")
     db.record_status(2, "temporary_error", "timeout")
-    assert db.get_user(2)["account_status"] == "inaccessible"  # no new information
+    assert db.get_user(2)["account_status"] == "friend_not_available"  # no new information
     db.record_profile(2, "name", "Name")
     assert db.get_user(2)["account_status"] == "not_expanded"
     db.record_status(2, "temporary_error", "timeout")
     assert db.get_user(2)["account_status"] == "temporary_error"
     assert db.get_user(2)["username"] == "name"  # earlier data kept
+
+
+def test_status_precedence_never_downgrades_evidence(db):
+    db.upsert_user(3)
+    db.record_status(3, "permission_denied", "403")
+    db.record_status(3, "temporary_error", "timeout")  # weaker: kept
+    assert db.get_user(3)["account_status"] == "permission_denied"
+    db.record_profile(3, "three", "Three")  # a name does not erase a refusal
+    assert db.get_user(3)["account_status"] == "permission_denied"
+    db.record_status(3, "expanded", "read in full")
+    db.record_status(3, "permission_denied", "403")
+    db.record_status(3, "temporary_error", "timeout")
+    assert db.get_user(3)["account_status"] == "expanded"
+    with pytest.raises(ValueError, match="Unknown expansion status"):
+        db.record_status(3, "accessible", "old name from schema v1")
+
+
+def test_v1_databases_migrate_statuses_and_keep_friendships(paths):
+    """A database written by the previous collector keeps its data."""
+    with closing(sqlite3.connect(paths.database)) as conn:
+        for statement in database.MIGRATIONS[0]:
+            conn.execute(statement)
+        conn.execute("PRAGMA user_version = 1")
+        conn.execute(
+            "INSERT INTO users VALUES (1, 'Owner', 'Owner', 'accessible', NULL, 't', 't', 't0', 't0', '{}')"
+        )
+        conn.execute("INSERT INTO users VALUES (2, NULL, NULL, 'inaccessible', 'gone', 't', 't', 't0', 't0', '{}')")
+        conn.execute("INSERT INTO friendships VALUES (1, 2, 'friends/find', 't', 1, 't', NULL)")
+        conn.commit()
+    with Database(paths.database, backups_dir=paths.backups_dir) as db:
+        assert db.schema_version() == 2
+        assert db.get_user(1)["account_status"] == "expanded"
+        assert db.get_user(2)["account_status"] == "friend_not_available"
+        assert db.current_friend_ids(1) == [2]  # references survived the rebuild
+    [backup] = paths.backups_dir.glob("*before-migration-v1*.db")
+    with closing(sqlite3.connect(backup)) as conn:
+        assert conn.execute("PRAGMA user_version").fetchone()[0] == 1
 
 
 def test_profiles_are_requested_once_per_run(db):
@@ -204,7 +241,7 @@ def test_backup_is_verified_and_never_overwrites(paths):
         first = backup_database(paths.database, paths.backups_dir)  # while open
     second = backup_database(paths.database, paths.backups_dir)
     assert first != second
-    assert verify_database(first) == verify_database(second) == 1
+    assert verify_database(first) == verify_database(second) == 2
     assert not list(paths.backups_dir.glob("*-wal"))
 
 

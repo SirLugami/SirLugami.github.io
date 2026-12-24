@@ -53,7 +53,7 @@ def test_collects_friends_names_and_statuses(mock, db, run, caplog):
     caplog.set_level(logging.INFO, logger="rsg")
     assert run() == OWNER
     assert db.current_friend_ids(OWNER) == FRIENDS
-    assert statuses(db) == {OWNER: "accessible", **{f: "not_expanded" for f in FRIENDS}}
+    assert statuses(db) == {OWNER: "expanded", **{f: "not_expanded" for f in FRIENDS}}
     assert db.get_user(1003)["username"] == "Friend1003"
     assert db.get_user(OWNER)["display_name"] == "The Owner"
     last = db.latest_run()
@@ -157,7 +157,7 @@ def test_an_auth_error_mid_list_is_not_retried(mock, db, run):
 def test_unavailable_accounts_are_marked_but_kept(mock, db, run):
     del mock.users[1002]  # deleted account: Get User answers 404
     run()
-    assert db.get_user(1002)["account_status"] == "inaccessible"
+    assert db.get_user(1002)["account_status"] == "friend_not_available"
     assert "404" in db.get_user(1002)["status_reason"]
     assert 1002 in db.current_friend_ids(OWNER)
 

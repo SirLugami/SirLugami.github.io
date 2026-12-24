@@ -324,6 +324,55 @@
   background: #fff;
 }
 
+/* Expansion-status filter */
+.status-filter {
+  border: none;
+  margin: 0;
+  padding: 0;
+}
+
+.status-filter legend {
+  padding: 0;
+  margin-bottom: 2px;
+}
+
+.status-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.status-option input {
+  accent-color: var(--accent);
+}
+
+.status-count {
+  margin-left: auto;
+  color: var(--text-faint);
+  font-size: 12px;
+}
+
+/* Per-depth statistics */
+.depth-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 10px 0 0;
+  padding: 10px 0 0;
+  border-top: 1px solid var(--border);
+  list-style: none;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.depth-stats li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
 .hint {
   color: var(--text-faint);
   font-size: 12px;
@@ -342,6 +391,13 @@
   height: 9px;
   flex-shrink: 0;
   border-radius: 50%;
+}
+
+/* Legend only: not-expanded users keep their depth color with a pale outline ring. */
+.dot-dashed {
+  background: transparent;
+  border: 2px solid #e2e8f0;
+  box-sizing: border-box;
 }
 
 .user-list {

@@ -38,7 +38,7 @@ export function TopBar({ search, status, onImport, onShowPublished, onTogglePane
             <span className="button-label">Published data</span>
           </button>
         )}
-        <button type="button" className="button" onClick={onImport} title="Open a local graph JSON file">
+        <button type="button" className="button" onClick={onImport} title="Open local graph JSON file(s); select several to merge them">
           <Icon name="upload" />
           <span className="button-label">Import JSON</span>
         </button>

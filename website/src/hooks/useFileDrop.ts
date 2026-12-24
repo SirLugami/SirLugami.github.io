@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 
-/** Lets a graph file be dropped anywhere on the page. Returns whether a file is being dragged. */
-export function useFileDrop(onFile: (file: File) => void): boolean {
+/** Lets graph files be dropped anywhere on the page. Several files merge. */
+export function useFileDrop(onFiles: (files: File[]) => void): boolean {
   const [dragging, setDragging] = useState(false)
 
   useEffect(() => {
@@ -26,8 +26,8 @@ export function useFileDrop(onFile: (file: File) => void): boolean {
       event.preventDefault()
       depth = 0
       setDragging(false)
-      const file = event.dataTransfer?.files[0]
-      if (file) onFile(file)
+      const files = Array.from(event.dataTransfer?.files ?? [])
+      if (files.length > 0) onFiles(files)
     }
     window.addEventListener('dragenter', enter)
     window.addEventListener('dragover', over)
@@ -39,7 +39,7 @@ export function useFileDrop(onFile: (file: File) => void): boolean {
       window.removeEventListener('dragleave', leave)
       window.removeEventListener('drop', drop)
     }
-  }, [onFile])
+  }, [onFiles])
 
   return dragging
 }

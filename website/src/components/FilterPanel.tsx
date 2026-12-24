@@ -1,5 +1,7 @@
+import { STATUS_LABELS } from '../graph/appearance'
 import { DEFAULT_FILTERS, isFiltering, type Filters } from '../graph/filters'
 import type { GraphModel } from '../graph/model'
+import { EXPANSION_STATUSES } from '../graph/types'
 import { format } from './StatsPanel'
 
 interface Props {
@@ -15,9 +17,20 @@ interface Props {
 export function FilterPanel(props: Props) {
   const { model, filters, onChange, showLabels, onShowLabels, hasSelection, visibleUsers } = props
   const update = (patch: Partial<Filters>) => onChange({ ...filters, ...patch })
-  // The collector crawls at most 5 steps; cap the buttons for deeper imported files.
-  const depthSteps = model.maxDepth !== null && model.maxDepth > 1 ? range(1, Math.min(model.maxDepth - 1, 4)) : []
+  // Cap the buttons so very deep merged datasets do not crowd the panel.
+  const depthSteps = model.maxDepth !== null && model.maxDepth > 1 ? range(1, Math.min(model.maxDepth - 1, 9)) : []
   const sliderMax = Math.min(model.maxDegree, 30)
+  const statusCounts = EXPANSION_STATUSES.map((status) => ({
+    status,
+    count: model.nodes.filter((node) => (node.status ?? 'expanded') === status).length,
+  })).filter((entry) => entry.count > 0)
+  const hasStatuses = model.nodes.some((node) => node.status !== undefined)
+  const toggleStatus = (status: (typeof EXPANSION_STATUSES)[number]) =>
+    update({
+      statuses: filters.statuses.includes(status)
+        ? filters.statuses.filter((s) => s !== status)
+        : [...filters.statuses, status],
+    })
 
   return (
     <section className="panel-section" aria-labelledby="filter-heading">
@@ -40,6 +53,26 @@ export function FilterPanel(props: Props) {
             onChange={(maxDepth) => update({ maxDepth })}
           />
         </div>
+      )}
+
+      {hasStatuses && statusCounts.length > 1 && (
+        <fieldset className="field status-filter">
+          <legend className="field-label">Expansion status</legend>
+          {statusCounts.map(({ status, count }) => (
+            <label key={status} className="status-option">
+              <input
+                type="checkbox"
+                checked={filters.statuses.includes(status)}
+                onChange={() => toggleStatus(status)}
+              />
+              <span>{STATUS_LABELS[status]}</span>
+              <span className="status-count">{format(count)}</span>
+            </label>
+          ))}
+          {filters.statuses.length > 0 && (
+            <span className="hint">Showing only the checked statuses.</span>
+          )}
+        </fieldset>
       )}
 
       {sliderMax > 1 && (

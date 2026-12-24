@@ -13,7 +13,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Iterable
 
-from database import Database, utc_now
+from database import EXPANSION_STATUSES, Database, utc_now
 
 PROFILE_URL = "https://www.roblox.com/users/{id}/profile"
 DATA_SOURCES = [
@@ -77,20 +77,26 @@ def build_export(db: Database, owner_id: int, *, generated_at: str | None = None
     users = db.users_by_ids(ids)
 
     # One entry per friendship, whichever side reported it. Today only the owner's
-    # list is collected, so all of these go from the owner to a friend.
-    edges: dict[frozenset[int], tuple[int, int]] = {}
-    for a, b in sorted(db.current_edges_among(ids), key=lambda edge: (edge[0] != owner_id, edge)):
-        edges.setdefault(frozenset((a, b)), (a, b))
+    # list is collected, so all of these go from the owner to a friend. The
+    # stored source and collection time travel with the edge, so the website
+    # can show where every relationship came from.
+    edges: dict[frozenset[int], tuple[int, int, str, str]] = {}
+    for row in db.current_friendships_among(ids):
+        a, b = row["user_id"], row["friend_user_id"]
+        label = DATA_SOURCES[0] if row["source"] == "friends/find" else row["source"]
+        edges.setdefault(frozenset((a, b)), (a, b, label, row["collected_at"]))
     neighbors: dict[int, set[int]] = {user_id: set() for user_id in ids}
-    for a, b in edges.values():
+    for a, b, _label, _collected in edges.values():
         neighbors[a].add(b)
         neighbors[b].add(a)
 
-    depths = bfs_depths(owner_id, edges.values(), len(ids))
+    depths = bfs_depths(owner_id, ((a, b) for a, b, _s, _c in edges.values()), len(ids))
     nodes = []
     for user_id in [owner_id, *friend_ids]:
         user = users[user_id]
         status = user["account_status"]
+        if status not in EXPANSION_STATUSES:  # a database from before the v2 migration was not upgraded
+            status = {"accessible": "expanded", "inaccessible": "friend_not_available"}.get(status, "not_expanded")
         node: dict[str, Any] = {
             "id": str(user_id),
             "username": user["username"],
@@ -98,7 +104,16 @@ def build_export(db: Database, owner_id: int, *, generated_at: str | None = None
             "depth": depths.get(user_id, 1),
             "status": status,
         }
-        if status != "inaccessible":
+        # Every node here was discovered through the owner's list; a name lookup
+        # adds the Get User source. Provenance is per user, never invented.
+        sources = [DATA_SOURCES[0]]
+        if user["profile_checked_at"]:
+            sources.append(DATA_SOURCES[1])
+        node["sources"] = sources
+        checked = [t for t in (user["status_checked_at"], user["profile_checked_at"]) if t]
+        if checked:
+            node["lastCheckedAt"] = max(checked)
+        if status != "friend_not_available":
             node["profileUrl"] = PROFILE_URL.format(id=user_id)
         node["directCount"] = len(neighbors[user_id])
         if user_id == owner_id:
@@ -106,13 +121,16 @@ def build_export(db: Database, owner_id: int, *, generated_at: str | None = None
         else:
             # Unknown (not zero) unless this friend's own list was collected.
             node["mutualFriendCount"] = (
-                len(neighbors[user_id] & neighbors[owner_id]) if status == "accessible" else None
+                len(neighbors[user_id] & neighbors[owner_id]) if status == "expanded" else None
             )
         nodes.append(node)
 
     document = graph_document(
         nodes,
-        [{"source": str(a), "target": str(b)} for a, b in sorted(edges.values())],
+        [
+            {"source": str(a), "target": str(b), "sources": [label], "collectedAt": collected}
+            for a, b, label, collected in sorted(edges.values())
+        ],
         crawl_depth=max(depths.values()),
         source="collector",
         generated_at=generated_at,
@@ -122,7 +140,7 @@ def build_export(db: Database, owner_id: int, *, generated_at: str | None = None
     accounts: dict[str, int] = {}
     for node in nodes:
         accounts[node["status"]] = accounts.get(node["status"], 0) + 1
-    friends_expanded = any(users[i]["account_status"] == "accessible" for i in friend_ids)
+    friends_expanded = any(node["status"] == "expanded" for node in nodes[1:])
     document["metadata"].update(
         {
             "real_data": True,
@@ -155,6 +173,9 @@ def validate_document(document: dict[str, Any]) -> None:
     ids = {node["id"] for node in nodes}
     if len(ids) != len(nodes):
         raise ExportError("Duplicate user in export")
+    for node in nodes:
+        if node.get("status") is not None and node["status"] not in EXPANSION_STATUSES:
+            raise ExportError(f"Unknown expansion status in export: {node['status']}")
     seen: set[frozenset[str]] = set()
     for edge in edges:
         source, target = edge["source"], edge["target"]

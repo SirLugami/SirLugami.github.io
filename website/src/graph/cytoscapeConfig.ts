@@ -1,6 +1,6 @@
 /** Cytoscape elements and stylesheet. */
 import type cytoscape from 'cytoscape'
-import { nodeColor, nodeSize } from './appearance'
+import { nodeColor, nodeSize, nodeStatusClass } from './appearance'
 import { degree, type GraphModel } from './model'
 
 export const nodeKey = (index: number): string => `n${index}`
@@ -24,6 +24,7 @@ export function toElements(model: GraphModel, positions: Float32Array): cytoscap
     classes: [
       degree(model, index) >= Math.max(hubDegree, 3) ? 'hub' : '',
       index === model.seedIndex ? 'seed' : '',
+      nodeStatusClass(node.status),
     ].join(' '),
   }))
 
@@ -62,6 +63,12 @@ export function stylesheet(edgeCount: number): cytoscape.StylesheetJson {
     },
     { selector: 'node.hub', style: { 'min-zoomed-font-size': 6 } },
     { selector: 'node.seed', style: { 'border-width': 4, 'border-color': '#fbe3a6', 'min-zoomed-font-size': 4 } },
+    // Expansion-status outline rings, so depth colors stay readable: a pale
+    // ring means the friend list was not collected / not checked successfully.
+    { selector: 'node.status-not_expanded', style: { 'border-color': '#e2e8f0', 'border-width': 2.5 } },
+    { selector: 'node.status-temporary_error', style: { 'border-color': '#fef9c3', 'border-width': 3 } },
+    { selector: 'node.status-permission_denied', style: { 'border-color': '#ffe4cf', 'border-width': 3 } },
+    { selector: 'node.status-friend_not_available', style: { 'border-color': '#fecaca', 'border-width': 2.5 } },
     { selector: 'node.hover', style: { 'border-width': 3, 'border-color': '#ffffff', 'min-zoomed-font-size': 0 } },
     {
       selector: 'edge',
